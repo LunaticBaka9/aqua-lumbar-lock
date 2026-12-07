@@ -15,9 +15,11 @@ Item {
     BubblePlumeCatalog { id: bubblePlumeCatalog }
     readonly property bool useExtracted: ma3Catalog ? ma3Catalog.hasExtractedAssets : false
 
-    // Shared geometries & procedural glossy bubble texture
+    // Shared geometries & procedural glossy bubble textures
     BubbleQuadGeometry { id: sharedBubbleQuadGeometry }
+    BubbleMistQuadGeometry { id: sharedBubbleMistGeometry }
     BubbleTextureData { id: sharedBubbleTextureData }
+    BubbleMistTextureData { id: sharedBubbleMistTextureData }
     FishGeometry { id: fallbackFishGeometry }
     SeabedGeometry { id: fallbackSeabedGeometry }
     CoralReefGeometry { id: fallbackCoralGeometry }
@@ -58,8 +60,9 @@ Item {
         { sp: 5, sc: 0.64, x: -42,  y: 44,  z: -56,  vx: 68,  vy: -2,  vz: 6,   ts: 11.8, ta: 4.1, ph: 1.4 }
     ]
 
-    // Mutable runtime simulation state for autonomous 3D fish school
+    // Mutable runtime simulation state for autonomous 3D fish school & 240-bubble plume
     property var fishState: []
+    property var bubblePlumeState: []
 
     Component.onCompleted: {
         initSimulation()
@@ -99,22 +102,46 @@ Item {
         }
         fishState = fs
 
-        // Populate 240 static QQuick3DInstancing entries once; GPU shader animates full plume
+        // Build 240 QQuick3DInstancing entries with real distributed 3D positions so bounds cover full plume
         var plumeItems = bubblePlumeCatalog ? bubblePlumeCatalog.instances : []
         var entries = []
+        var bState = []
+        var plumeH = useExtracted ? 128.0 : 280.0
+        var baseR = useExtracted ? 1.6 : 4.0
+        var topR = useExtracted ? 9.5 : 22.0
+        var szScale = useExtracted ? 1.0 : 2.0
+
         for (var b = 0; b < plumeItems.length; ++b) {
             var item = plumeItems[b]
+            var h = item.phase
+            var coneR = baseR + (topR - baseR) * Math.pow(h, 0.80)
+            var radDist = item.radialFrac * coneR
+            var ang = item.angle + h * 1.15
+            var bx = Math.cos(ang) * radDist
+            var by = h * plumeH
+            var bz = Math.sin(ang) * radDist * 0.65
+            var sc = item.radius * szScale * (0.85 + 0.25 * h)
             var entry = bubbleEntryComponent.createObject(bubblePlumeInstancing, {
-                position: Qt.vector3d(0, 0, 0),
-                scale: Qt.vector3d(1, 1, 1),
-                color: Qt.rgba(item.radialFrac, item.wobbleFreq, item.brightness, item.isMist),
-                customData: Qt.vector4d(item.phase, item.speed, item.radius, item.angle)
+                position: Qt.vector3d(bx, by, bz),
+                scale: Qt.vector3d(sc, sc, sc),
+                eulerRotation: Qt.vector3d(0, 0, 0),
+                color: Qt.rgba(item.r, item.g, item.b, item.alpha)
             })
             if (entry) {
                 entries.push(entry)
+                bState.push({
+                    h: h,
+                    speed: item.speed,
+                    radius: item.radius,
+                    angle: item.angle,
+                    radialFrac: item.radialFrac,
+                    wobbleFreq: item.wobbleFreq,
+                    wobbleAmp: item.wobbleAmp
+                })
             }
         }
         bubblePlumeInstancing.instances = entries
+        bubblePlumeState = bState
     }
 
     function stepSimulation(dt) {
@@ -220,6 +247,40 @@ Item {
                 fishNode.position = Qt.vector3d(f.x, f.y, f.z)
                 fishNode.eulerRotation = Qt.vector3d(f.pitch, f.yaw, f.roll)
             }
+        }
+
+        // 2. Advance 240 instanced camera-facing aerator bubbles (inverted-cone dispersion + gentle sway)
+        var bState = bubblePlumeState
+        var bInst = bubblePlumeInstancing.instances
+        var plumeH = useExtracted ? 128.0 : 280.0
+        var baseR = useExtracted ? 1.6 : 4.0
+        var topR = useExtracted ? 9.5 : 22.0
+        var szScale = useExtracted ? 1.0 : 2.0
+        var camYaw = mainCamera.eulerRotation.y
+        var nBub = Math.min(bState.length, bInst.length)
+
+        for (var b = 0; b < nBub; ++b) {
+            var bs = bState[b]
+            bs.h += (bs.speed * dt) / plumeH
+            if (bs.h >= 1.0) {
+                bs.h -= 1.0
+            }
+            var h = bs.h
+            var coneR = baseR + (topR - baseR) * Math.pow(h, 0.80)
+            var radDist = bs.radialFrac * coneR
+            var ang = bs.angle + h * 1.15
+            var swayScale = 0.35 + 0.90 * h
+            var wobX = Math.sin(elapsed * bs.wobbleFreq + bs.angle * 3.1 + h * 7.0) * bs.wobbleAmp * swayScale
+            var wobZ = Math.cos(elapsed * (bs.wobbleFreq * 0.82) + bs.angle * 2.3 + h * 5.8) * bs.wobbleAmp * swayScale * 0.6
+            var sc = bs.radius * szScale * (0.85 + 0.25 * h)
+            var entry = bInst[b]
+            entry.position = Qt.vector3d(
+                Math.cos(ang) * radDist + wobX,
+                h * plumeH,
+                Math.sin(ang) * radDist * 0.65 + wobZ
+            )
+            entry.scale = Qt.vector3d(sc, sc, sc)
+            entry.eulerRotation = Qt.vector3d(0, camYaw, 0)
         }
     }
 
@@ -486,36 +547,51 @@ Item {
             }
         }
 
-        // Instanced 240-bubble camera-facing vertical aerator plume (inverted-cone dispersion)
+        // Subtle aerated mist core ribbon behind the 240 instanced sparkling bubbles
+        Model {
+            id: bubbleMistModel
+            position: root.useExtracted
+                ? Qt.vector3d(-14, -22, -25.5)
+                : Qt.vector3d(-26, -118, -142)
+            eulerRotation: Qt.vector3d(0, mainCamera.eulerRotation.y, 0)
+            scale: root.useExtracted
+                ? Qt.vector3d(1.0, 1.0, 1.0)
+                : Qt.vector3d(2.1, 2.2, 1.0)
+            geometry: sharedBubbleMistGeometry
+            materials: PrincipledMaterial {
+                lighting: PrincipledMaterial.NoLighting
+                cullMode: Material.NoCulling
+                alphaMode: PrincipledMaterial.Blend
+                baseColor: "#E8FAFF"
+                baseColorMap: Texture {
+                    textureData: sharedBubbleMistTextureData
+                    magFilter: Texture.Linear
+                    minFilter: Texture.Linear
+                }
+            }
+        }
+
+        // Instanced 240-bubble camera-facing vertical aerator plume (open water between reef & fish)
         Model {
             id: bubblePlumeModel
             position: root.useExtracted
-                ? Qt.vector3d(-16, -24, -56)
+                ? Qt.vector3d(-14, -22, -24)
                 : Qt.vector3d(-26, -118, -140)
             geometry: sharedBubbleQuadGeometry
             instancing: InstanceList {
                 id: bubblePlumeInstancing
+                hasTransparency: true
             }
-            materials: CustomMaterial {
-                shadingMode: CustomMaterial.Unshaded
+            materials: PrincipledMaterial {
+                lighting: PrincipledMaterial.NoLighting
                 cullMode: Material.NoCulling
-                sourceBlend: CustomMaterial.SrcAlpha
-                destinationBlend: CustomMaterial.OneMinusSrcAlpha
-                vertexShader: "shaders/bubble_plume.vert"
-                fragmentShader: "shaders/bubble_plume.frag"
-                property TextureInput uBubbleMap: TextureInput {
-                    enabled: true
-                    texture: Texture {
-                        textureData: sharedBubbleTextureData
-                        magFilter: Texture.Linear
-                        minFilter: Texture.Linear
-                    }
+                alphaMode: PrincipledMaterial.Blend
+                baseColor: "#FFFFFF"
+                baseColorMap: Texture {
+                    textureData: sharedBubbleTextureData
+                    magFilter: Texture.Linear
+                    minFilter: Texture.Linear
                 }
-                property real uTime: root.elapsed
-                property real uPlumeHeight: root.useExtracted ? 126.0 : 280.0
-                property real uBaseRadius: root.useExtracted ? 1.5 : 3.8
-                property real uTopRadius: root.useExtracted ? 9.0 : 22.0
-                property real uSizeScale: root.useExtracted ? 1.0 : 2.0
             }
         }
     }

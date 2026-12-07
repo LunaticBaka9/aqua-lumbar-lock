@@ -736,13 +736,34 @@ class BubbleQuadGeometry(QQuick3DGeometry):
         ]
         indices = [0, 1, 2, 0, 2, 3]
         _upload_mesh(self, verts, indices)
-        # Generous plume bounds so frustum culling never clips rising instanced bubbles
-        self.setBounds(QVector3D(-36.0, -8.0, -36.0), QVector3D(36.0, 295.0, 36.0))
+        # Wide bounds covering the entire rising aerator plume so QtQuick3D never culls it
+        self.setBounds(QVector3D(-48.0, -12.0, -48.0), QVector3D(48.0, 300.0, 48.0))
+        self.update()
+
+
+class BubbleMistQuadGeometry(QQuick3DGeometry):
+    """Vertical billboard quad for the soft aerated mist core inside the bubble plume."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._build()
+
+    def _build(self) -> None:
+        # Spans width 24 (-12..+12) and height 128 (0..128) in local nozzle space
+        verts = [
+            (-12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            (12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            (12.0, 128.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            (-12.0, 128.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+        ]
+        indices = [0, 1, 2, 0, 2, 3]
+        _upload_mesh(self, verts, indices)
+        self.setBounds(QVector3D(-24.0, -4.0, -24.0), QVector3D(24.0, 140.0, 24.0))
         self.update()
 
 
 class BubbleTextureData(QQuick3DTextureData):
-    """Procedural 64x64 RGBA8 glossy glass bubble sprite texture."""
+    """Procedural 64x64 RGBA8 high-contrast glossy glass bubble sprite texture."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -762,27 +783,26 @@ class BubbleTextureData(QQuick3DTextureData):
                     idx += 4
                     continue
 
-                # Smooth anti-aliased outer edge
                 edge = max(0.0, min(1.0, (1.0 - r) / 0.14))
-                # Glassy Fresnel rim around r in [0.68, 0.96]
-                rim = max(0.0, min(1.0, (r - 0.58) / 0.34)) ** 2.1
-                # Bright top-left specular highlight pinpoint
-                d_spec = math.hypot(nx + 0.33, ny - 0.35)
-                spec = math.exp(-((d_spec / 0.18) ** 2.0))
-                # Secondary crisp tiny hot-spot inside specular
-                d_pin = math.hypot(nx + 0.35, ny - 0.37)
-                pin = math.exp(-((d_pin / 0.08) ** 2.0))
-                # Soft lower-right internal refraction crescent
-                d_ref = math.hypot(nx - 0.25, ny + 0.34)
-                refract = math.exp(-((d_ref / 0.28) ** 2.0)) * 0.38
+                rim = max(0.0, min(1.0, (r - 0.50) / 0.40)) ** 1.85
+                d_spec = math.hypot(nx + 0.32, ny - 0.34)
+                spec = math.exp(-((d_spec / 0.21) ** 2.0))
+                d_pin = math.hypot(nx + 0.34, ny - 0.36)
+                pin = math.exp(-((d_pin / 0.09) ** 2.0))
+                d_ref = math.hypot(nx - 0.24, ny + 0.32)
+                refract = math.exp(-((d_ref / 0.30) ** 2.0)) * 0.45
 
-                # Combine translucent aqua glass tint + bright specular white
-                lum_r = min(1.0, 0.62 * rim + 0.98 * spec + 0.45 * pin + 0.52 * refract)
-                lum_g = min(1.0, 0.90 * rim + 1.00 * spec + 0.48 * pin + 0.84 * refract)
-                lum_b = min(1.0, 1.00 * rim + 1.00 * spec + 0.50 * pin + 0.98 * refract)
+                # Luminous cyan-white glass bubble that pops crisply against cobalt water
+                lum_r = min(
+                    1.0, 0.55 + 0.40 * rim + 0.50 * spec + 0.35 * pin + 0.22 * refract
+                )
+                lum_g = min(
+                    1.0, 0.84 + 0.16 * rim + 0.20 * spec + 0.20 * pin + 0.14 * refract
+                )
+                lum_b = 1.0
                 alpha = min(
                     1.0,
-                    (0.11 + 0.66 * rim + 0.88 * spec + 0.24 * refract) * edge,
+                    (0.20 + 0.72 * rim + 0.92 * spec + 0.28 * refract) * edge,
                 )
 
                 buf[idx] = int(lum_r * 255)
@@ -792,6 +812,40 @@ class BubbleTextureData(QQuick3DTextureData):
                 idx += 4
 
         self.setSize(QSize(size, size))
+        self.setFormat(QQuick3DTextureData.Format.RGBA8)
+        self.setHasTransparency(True)
+        self.setTextureData(QByteArray(bytes(buf)))
+
+
+class BubbleMistTextureData(QQuick3DTextureData):
+    """Procedural 64x128 RGBA8 inverted-cone aerated mist veil behind the bubbles."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._build()
+
+    def _build(self) -> None:
+        w, h = 64, 128
+        buf = bytearray(w * h * 4)
+        idx = 0
+        for py in range(h):
+            # v = 0 at nozzle bottom, v = 1 at water surface top
+            v = (py + 0.5) / h
+            # Inverted-cone sigma grows smoothly from tight jet (0.12) to soft upper plume (0.44)
+            sigma = 0.12 + 0.32 * (v**0.82)
+            # Soft emergence at bottom rock crevice
+            v_env = min(1.0, v / 0.08) * (1.0 - 0.18 * v)
+            for px in range(w):
+                u = ((px + 0.5) / w) * 2.0 - 1.0
+                gauss = math.exp(-0.5 * ((u / sigma) ** 2.0))
+                alpha = min(1.0, gauss * v_env * 0.20)
+                buf[idx] = 178
+                buf[idx + 1] = 232
+                buf[idx + 2] = 255
+                buf[idx + 3] = int(alpha * 255)
+                idx += 4
+
+        self.setSize(QSize(w, h))
         self.setFormat(QQuick3DTextureData.Format.RGBA8)
         self.setHasTransparency(True)
         self.setTextureData(QByteArray(bytes(buf)))
@@ -811,33 +865,36 @@ class BubblePlumeCatalog(QObject):
         rng = random.Random(20090324)
         items: list[dict] = []
         for i in range(count):
-            # Stratify phase evenly with jitter so column has zero vertical gaps
+            # Evenly stratified vertical phases so the jet has zero gaps
             phase = (i / count + rng.uniform(-0.35, 0.35) / count) % 1.0
             angle = rng.uniform(0.0, math.tau)
-            wobble_freq = rng.uniform(0.15, 1.0)
+            wobble_freq = rng.uniform(2.2, 5.6)
             tier_roll = rng.random()
 
-            if tier_roll < 0.62:
-                # Fine misty micro-bubbles clustered tightly along plume core
-                radius = rng.uniform(0.20, 0.44)
-                speed = rng.uniform(22.0, 34.0)
-                radial_frac = rng.random() ** 1.35
-                brightness = rng.uniform(0.55, 0.88)
-                is_mist = rng.uniform(0.82, 1.0)
-            elif tier_roll < 0.89:
-                # Small crisp sparkling bubbles
-                radius = rng.uniform(0.42, 0.68)
-                speed = rng.uniform(30.0, 43.0)
+            if tier_roll < 0.60:
+                # Fine aerated micro-bubbles clustered tightly along the central jet
+                radius = rng.uniform(0.36, 0.62)
+                speed = rng.uniform(24.0, 36.0)
+                radial_frac = rng.random() ** 1.30
+                wobble_amp = rng.uniform(0.35, 0.80)
+                alpha = rng.uniform(0.46, 0.68)
+                tint = (0.76, 0.94, 1.0)
+            elif tier_roll < 0.88:
+                # Crisp sparkling small bubbles
+                radius = rng.uniform(0.62, 0.94)
+                speed = rng.uniform(32.0, 44.0)
                 radial_frac = rng.random() ** 0.95
-                brightness = rng.uniform(0.75, 0.98)
-                is_mist = rng.uniform(0.12, 0.32)
+                wobble_amp = rng.uniform(0.55, 1.15)
+                alpha = rng.uniform(0.72, 0.88)
+                tint = (0.88, 0.98, 1.0)
             else:
-                # Medium bright glossy hero bubbles rising faster via buoyancy
-                radius = rng.uniform(0.68, 1.02)
-                speed = rng.uniform(37.0, 50.0)
-                radial_frac = rng.random() ** 0.80
-                brightness = rng.uniform(0.90, 1.0)
-                is_mist = 0.0
+                # Bright medium glossy highlight bubbles rising faster via buoyancy
+                radius = rng.uniform(0.96, 1.36)
+                speed = rng.uniform(38.0, 52.0)
+                radial_frac = rng.random() ** 0.78
+                wobble_amp = rng.uniform(0.75, 1.45)
+                alpha = rng.uniform(0.88, 0.98)
+                tint = (1.0, 1.0, 1.0)
 
             items.append(
                 {
@@ -847,8 +904,11 @@ class BubblePlumeCatalog(QObject):
                     "angle": round(angle, 4),
                     "radialFrac": round(radial_frac, 4),
                     "wobbleFreq": round(wobble_freq, 4),
-                    "brightness": round(brightness, 4),
-                    "isMist": round(is_mist, 4),
+                    "wobbleAmp": round(wobble_amp, 4),
+                    "r": tint[0],
+                    "g": tint[1],
+                    "b": tint[2],
+                    "alpha": round(alpha, 4),
                 }
             )
         return items
@@ -867,5 +927,11 @@ def register_quick3d_types() -> None:
     qmlRegisterType(SeabedGeometry, "AquaLumbar3D", 1, 0, "SeabedGeometry")
     qmlRegisterType(CoralReefGeometry, "AquaLumbar3D", 1, 0, "CoralReefGeometry")
     qmlRegisterType(BubbleQuadGeometry, "AquaLumbar3D", 1, 0, "BubbleQuadGeometry")
+    qmlRegisterType(
+        BubbleMistQuadGeometry, "AquaLumbar3D", 1, 0, "BubbleMistQuadGeometry"
+    )
     qmlRegisterType(BubbleTextureData, "AquaLumbar3D", 1, 0, "BubbleTextureData")
+    qmlRegisterType(
+        BubbleMistTextureData, "AquaLumbar3D", 1, 0, "BubbleMistTextureData"
+    )
     qmlRegisterType(BubblePlumeCatalog, "AquaLumbar3D", 1, 0, "BubblePlumeCatalog")
