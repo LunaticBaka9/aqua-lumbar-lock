@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import struct
 from pathlib import Path
 
-from PySide6.QtCore import Property, QByteArray, QObject, QUrl, Signal
+from PySide6.QtCore import Property, QByteArray, QObject, QSize, QUrl, Signal
 from PySide6.QtGui import QVector3D
 from PySide6.QtQml import qmlRegisterType
-from PySide6.QtQuick3D import QQuick3DGeometry
+from PySide6.QtQuick3D import QQuick3DGeometry, QQuick3DTextureData
 
 from platform_compat import resolve_resource
 
@@ -756,11 +757,153 @@ class BubbleGeometry(QQuick3DGeometry):
         _upload_mesh(self, verts, indices)
 
 
+class BubbleQuadGeometry(QQuick3DGeometry):
+    """Unit camera-facing billboard quad for instanced aerator bubble plume."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._build()
+
+    def _build(self) -> None:
+        verts = [
+            (-1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            (1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            (1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            (-1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+        ]
+        indices = [0, 1, 2, 0, 2, 3]
+        _upload_mesh(self, verts, indices)
+        # Generous plume bounds so frustum culling never clips rising instanced bubbles
+        self.setBounds(QVector3D(-36.0, -8.0, -36.0), QVector3D(36.0, 295.0, 36.0))
+        self.update()
+
+
+class BubbleTextureData(QQuick3DTextureData):
+    """Procedural 64x64 RGBA8 glossy glass bubble sprite texture."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._build()
+
+    def _build(self) -> None:
+        size = 64
+        buf = bytearray(size * size * 4)
+        idx = 0
+        for py in range(size):
+            # Bottom-up (row 0 = bottom, row size-1 = top) matching QtQuick3D UV0
+            ny = ((py + 0.5) / size) * 2.0 - 1.0
+            for px in range(size):
+                nx = ((px + 0.5) / size) * 2.0 - 1.0
+                r = math.hypot(nx, ny)
+                if r >= 1.0:
+                    idx += 4
+                    continue
+
+                # Smooth anti-aliased outer edge
+                edge = max(0.0, min(1.0, (1.0 - r) / 0.14))
+                # Glassy Fresnel rim around r in [0.68, 0.96]
+                rim = max(0.0, min(1.0, (r - 0.58) / 0.34)) ** 2.1
+                # Bright top-left specular highlight pinpoint
+                d_spec = math.hypot(nx + 0.33, ny - 0.35)
+                spec = math.exp(-((d_spec / 0.18) ** 2.0))
+                # Secondary crisp tiny hot-spot inside specular
+                d_pin = math.hypot(nx + 0.35, ny - 0.37)
+                pin = math.exp(-((d_pin / 0.08) ** 2.0))
+                # Soft lower-right internal refraction crescent
+                d_ref = math.hypot(nx - 0.25, ny + 0.34)
+                refract = math.exp(-((d_ref / 0.28) ** 2.0)) * 0.38
+
+                # Combine translucent aqua glass tint + bright specular white
+                lum_r = min(1.0, 0.62 * rim + 0.98 * spec + 0.45 * pin + 0.52 * refract)
+                lum_g = min(1.0, 0.90 * rim + 1.00 * spec + 0.48 * pin + 0.84 * refract)
+                lum_b = min(1.0, 1.00 * rim + 1.00 * spec + 0.50 * pin + 0.98 * refract)
+                alpha = min(
+                    1.0,
+                    (0.11 + 0.66 * rim + 0.88 * spec + 0.24 * refract) * edge,
+                )
+
+                buf[idx] = int(lum_r * 255)
+                buf[idx + 1] = int(lum_g * 255)
+                buf[idx + 2] = int(lum_b * 255)
+                buf[idx + 3] = int(alpha * 255)
+                idx += 4
+
+        self.setSize(QSize(size, size))
+        self.setFormat(QQuick3DTextureData.Format.RGBA8)
+        self.setHasTransparency(True)
+        self.setTextureData(QByteArray(bytes(buf)))
+
+
+class BubblePlumeCatalog(QObject):
+    """Deterministic 240-bubble aerator plume dataset for QQuick3DInstancing."""
+
+    instancesChanged = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._instances = self._generate_instances(240)
+
+    @staticmethod
+    def _generate_instances(count: int) -> list[dict]:
+        rng = random.Random(20090324)
+        items: list[dict] = []
+        for i in range(count):
+            # Stratify phase evenly with jitter so column has zero vertical gaps
+            phase = (i / count + rng.uniform(-0.35, 0.35) / count) % 1.0
+            angle = rng.uniform(0.0, math.tau)
+            wobble_freq = rng.uniform(0.15, 1.0)
+            tier_roll = rng.random()
+
+            if tier_roll < 0.62:
+                # Fine misty micro-bubbles clustered tightly along plume core
+                radius = rng.uniform(0.20, 0.44)
+                speed = rng.uniform(22.0, 34.0)
+                radial_frac = rng.random() ** 1.35
+                brightness = rng.uniform(0.55, 0.88)
+                is_mist = rng.uniform(0.82, 1.0)
+            elif tier_roll < 0.89:
+                # Small crisp sparkling bubbles
+                radius = rng.uniform(0.42, 0.68)
+                speed = rng.uniform(30.0, 43.0)
+                radial_frac = rng.random() ** 0.95
+                brightness = rng.uniform(0.75, 0.98)
+                is_mist = rng.uniform(0.12, 0.32)
+            else:
+                # Medium bright glossy hero bubbles rising faster via buoyancy
+                radius = rng.uniform(0.68, 1.02)
+                speed = rng.uniform(37.0, 50.0)
+                radial_frac = rng.random() ** 0.80
+                brightness = rng.uniform(0.90, 1.0)
+                is_mist = 0.0
+
+            items.append(
+                {
+                    "phase": round(phase, 5),
+                    "speed": round(speed, 3),
+                    "radius": round(radius, 4),
+                    "angle": round(angle, 4),
+                    "radialFrac": round(radial_frac, 4),
+                    "wobbleFreq": round(wobble_freq, 4),
+                    "brightness": round(brightness, 4),
+                    "isMist": round(is_mist, 4),
+                }
+            )
+        return items
+
+    def _get_instances(self) -> list[dict]:
+        return self._instances
+
+    instances = Property("QVariantList", _get_instances, notify=instancesChanged)
+
+
 def register_quick3d_types() -> None:
-    """Register MA3 mesh loader, asset catalog, and fallback 3D types."""
+    """Register MA3 mesh loader, asset catalog, bubble plume, and fallback 3D types."""
     qmlRegisterType(MA3MeshGeometry, "AquaLumbar3D", 1, 0, "MA3MeshGeometry")
     qmlRegisterType(MA3AssetCatalog, "AquaLumbar3D", 1, 0, "MA3AssetCatalog")
     qmlRegisterType(FishGeometry, "AquaLumbar3D", 1, 0, "FishGeometry")
     qmlRegisterType(SeabedGeometry, "AquaLumbar3D", 1, 0, "SeabedGeometry")
     qmlRegisterType(CoralReefGeometry, "AquaLumbar3D", 1, 0, "CoralReefGeometry")
     qmlRegisterType(BubbleGeometry, "AquaLumbar3D", 1, 0, "BubbleGeometry")
+    qmlRegisterType(BubbleQuadGeometry, "AquaLumbar3D", 1, 0, "BubbleQuadGeometry")
+    qmlRegisterType(BubbleTextureData, "AquaLumbar3D", 1, 0, "BubbleTextureData")
+    qmlRegisterType(BubblePlumeCatalog, "AquaLumbar3D", 1, 0, "BubblePlumeCatalog")
