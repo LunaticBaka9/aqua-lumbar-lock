@@ -1,0 +1,726 @@
+import QtQuick
+import AquaLumbar 1.0
+
+FocusScope {
+    id: keyGuard
+    required property var hostWindow
+
+    property bool videoFailed: false
+    property bool view3DFailed: false
+
+    readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
+    readonly property bool use3DLayer: controller.resolvedBackgroundMode === "3d" && !view3DFailed
+    readonly property bool use2DLayer: !useVideoLayer && (!use3DLayer || aquarium3DLoader.status !== Loader.Ready)
+
+    focus: true
+
+    Keys.onPressed: function(event) {
+        event.accepted = true
+    }
+    Keys.onReleased: function(event) {
+        event.accepted = true
+    }
+
+    function stopMedia() {
+        if (typeof videoPlayer !== "undefined" && videoPlayer !== null) {
+            videoPlayer.stop()
+        }
+        if (typeof aquarium3DLoader !== "undefined" && aquarium3DLoader !== null) {
+            aquarium3DLoader.source = ""
+        }
+    }
+
+    // Video layer when aquarium.mp4 is active and valid (QVideoSink -> QQuickPaintedItem)
+    AquariumVideoPlayer {
+        id: videoPlayer
+        anchors.fill: parent
+        visible: keyGuard.useVideoLayer
+        source: (controller.locked && keyGuard.useVideoLayer) ? controller.videoUrl : ""
+        active: keyGuard.hostWindow.visible && controller.locked && keyGuard.useVideoLayer
+        onVideoError: function(errorString) {
+            keyGuard.videoFailed = true
+            controller.reportVideoError(errorString)
+        }
+    }
+
+    // Lazy-loaded Qt Quick 3D real-time aquarium layer (auto-falls back to 2D on error)
+    Loader {
+        id: aquarium3DLoader
+        anchors.fill: parent
+        asynchronous: true
+        active: controller.locked && keyGuard.use3DLayer
+        visible: active && status === Loader.Ready
+        source: active ? "Aquarium3DView.qml" : ""
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                keyGuard.view3DFailed = true
+                controller.report3DError("Failed to load Aquarium3DView.qml")
+            }
+        }
+    }
+
+    Connections {
+        target: aquarium3DLoader.item
+        ignoreUnknownSignals: true
+        function onRenderError(errorString) {
+            keyGuard.view3DFailed = true
+            controller.report3DError(errorString)
+        }
+    }
+
+    // Pure-code WinXP 2D Aquarium fallback (also covers async 3D loading so zero black flash)
+    AquariumCanvas {
+        id: aquariumCanvas
+        anchors.fill: parent
+        visible: keyGuard.use2DLayer
+    }
+
+    // Click-anywhere exit layer in Instant Lock Mode
+    MouseArea {
+        anchors.fill: parent
+        enabled: controller.instantMode
+        cursorShape: controller.instantMode ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: {
+            if (controller.instantMode) {
+                controller.exitInstantLock()
+            }
+        }
+    }
+
+    // Retro LCD clock plaque overlay when playing aquarium.mp4 or 3D aquarium
+    XpClockPlaque {
+        id: videoClockPlaque
+        visible: keyGuard.useVideoLayer || (keyGuard.use3DLayer && aquarium3DLoader.status === Loader.Ready)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 42
+    }
+
+    // Instant Lock Mode bottom-left floating XP tooltip pill
+    Rectangle {
+        visible: controller.instantMode
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 28
+        anchors.bottomMargin: 36
+        width: instantTipRow.implicitWidth + 28
+        height: 40
+        radius: 6
+        color: "#F2FFFFE1"
+        border.color: "#4A4A4A"
+        border.width: 1.5
+
+        Row {
+            id: instantTipRow
+            anchors.centerIn: parent
+            spacing: 8
+
+            Rectangle {
+                width: 18
+                height: 18
+                radius: 9
+                anchors.verticalCenter: parent.verticalCenter
+                color: "#1B6EE0"
+                border.color: "#0A3A8A"
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "i"
+                    color: "#FFFFFF"
+                    font.family: "Georgia, serif"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "立马锁屏模式 · 点击屏幕任意位置或右侧按钮即可退出"
+                color: "#1A2540"
+                font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                font.pixelSize: 13
+            }
+        }
+    }
+
+    // =========================================================================
+    // Right-Side Skeuomorphic Windows XP Luna Control & Posture Panel
+    // =========================================================================
+    Rectangle {
+        id: xpHud
+        width: 396
+        height: titleBar.height + hudColumn.implicitHeight + 34
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 26
+        anchors.rightMargin: 26
+        radius: 8
+        color: "#ECE9D8"
+        border.color: "#002B8A"
+        border.width: 2
+
+        // Outer raised light bevel rim
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: 6
+            color: "transparent"
+            border.color: "#FFFFFF"
+            border.width: 1
+        }
+
+        // Inner deep Luna frame outline
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 3
+            radius: 5
+            color: "transparent"
+            border.color: "#7BA5EE"
+            border.width: 1
+        }
+
+        // Classic XP Luna glossy multi-stop blue title bar
+        Rectangle {
+            id: titleBar
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 3
+            height: 36
+            radius: 6
+            gradient: Gradient {
+                GradientStop { position: 0.00; color: "#58A4FF" }
+                GradientStop { position: 0.14; color: "#1B6FF3" }
+                GradientStop { position: 0.45; color: "#0054E3" }
+                GradientStop { position: 0.85; color: "#0041BA" }
+                GradientStop { position: 1.00; color: "#002F91" }
+            }
+
+            // Specular highlight bar at very top of Luna caption
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.topMargin: 2
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                height: 2
+                radius: 1
+                color: "#80C8FF"
+                opacity: 0.75
+            }
+
+            // Flatten bottom corners of title bar
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 7
+                color: "#003AA8"
+            }
+
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                spacing: 8
+
+                // Mini 3D aquarium icon
+                Rectangle {
+                    width: 20
+                    height: 20
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#36A8F5" }
+                        GradientStop { position: 1.0; color: "#063C80" }
+                    }
+                    border.color: "#B4DCFF"
+                    border.width: 1
+
+                    Rectangle {
+                        width: 9
+                        height: 5
+                        radius: 2.5
+                        anchors.centerIn: parent
+                        color: "#FF7824"
+                    }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: controller.instantMode
+                        ? "Aqua Lumbar · 立马锁屏模式"
+                        : "Aqua Lumbar · 强制护腰休息"
+                    color: "#FFFFFF"
+                    font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                    font.pixelSize: 13
+                }
+            }
+
+            // Classic XP glossy 3D caption buttons
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                spacing: 4
+
+                // Help / Mode indicator button
+                Rectangle {
+                    width: 21
+                    height: 21
+                    radius: 3
+                    border.color: "#FFFFFF"
+                    border.width: 1
+                    opacity: 0.85
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#60A3FF" }
+                        GradientStop { position: 1.0; color: "#0042B8" }
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "?"
+                        color: "#FFFFFF"
+                        font.family: "Tahoma, sans-serif"
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+                }
+
+                // Red glossy XP close button (enabled in Instant Mode, dimmed in Forced Mode)
+                Rectangle {
+                    width: 21
+                    height: 21
+                    radius: 3
+                    border.color: "#F8D7D2"
+                    border.width: 1
+                    opacity: controller.instantMode ? 1.0 : 0.65
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: closeCapMouse.pressed ? "#A52C1E" : "#F37E6B" }
+                        GradientStop { position: 0.5; color: "#DC442E" }
+                        GradientStop { position: 1.0; color: "#A82414" }
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: "#FFFFFF"
+                        font.pixelSize: 15
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: closeCapMouse
+                        anchors.fill: parent
+                        enabled: controller.instantMode
+                        cursorShape: controller.instantMode ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: controller.exitInstantLock()
+                    }
+                }
+            }
+        }
+
+        Column {
+            id: hudColumn
+            anchors.top: titleBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: 12
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 11
+
+            // 1. Sunken 3D Bevel Countdown Panel (凹槽立体边框)
+            Rectangle {
+                width: parent.width
+                height: 92
+                radius: 3
+                color: "#FFFFFF"
+                // Outer sunken shadow (top/left dark, bottom/right bright)
+                border.color: "#807C6D"
+                border.width: 1
+
+                // Bottom/Right bright highlight edge
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: "#FFFFFF"
+                }
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    width: 1
+                    color: "#FFFFFF"
+                }
+                // Inner deep groove
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    color: "#FCFBF7"
+                    border.color: "#ACA899"
+                    border.width: 1
+                }
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 2
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: controller.instantMode
+                            ? "即时锁屏展示中 · 点击即可解除"
+                            : "距离本次强制护腰休息结束"
+                        color: controller.instantMode ? "#0B6623" : "#49473E"
+                        font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                        font.pixelSize: 12
+                    }
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: controller.instantMode ? controller.clockTimeText : controller.breakTimeText
+                        color: "#003399"
+                        font.family: "Consolas, DejaVu Sans Mono, monospace"
+                        font.pixelSize: 38
+                        font.bold: true
+                        font.letterSpacing: 2.5
+                    }
+                }
+            }
+
+            // 2. Classic XP Skeuomorphic Sunken Progress Track
+            Rectangle {
+                visible: !controller.instantMode
+                width: parent.width
+                height: 20
+                radius: 3
+                color: "#F9F8F3"
+                border.color: "#6E6E6E"
+                border.width: 1
+
+                // Inner sunken shadow
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 1
+                    height: 2
+                    color: "#D3D0C4"
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: "#FFFFFF"
+                }
+
+                Row {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    spacing: 2
+
+                    Repeater {
+                        model: 24
+                        Rectangle {
+                            required property int index
+                            property bool filled: (index / 24.0) < controller.breakProgress
+                            width: Math.max(4, (parent.width - 23 * 2) / 24)
+                            height: parent.height
+                            radius: 1
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: filled ? "#9BF58E" : "#EFECE2" }
+                                GradientStop { position: 0.45; color: filled ? "#2EC92E" : "#E5E2D6" }
+                                GradientStop { position: 1.0; color: filled ? "#1A8C1A" : "#DCD8CA" }
+                            }
+                            border.color: filled ? "#167A16" : "#CFCBB9"
+                            border.width: 0.5
+                        }
+                    }
+                }
+            }
+
+            // 3. Raised 3D XP Skeuomorphic Posture Guide GroupBox (凸起卡片区)
+            Rectangle {
+                width: parent.width
+                height: postureList.implicitHeight + 34
+                radius: 4
+                color: "#F4F2E8"
+                border.color: "#ACA899"
+                border.width: 1
+
+                // Top & left bright 3D raised bevel
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 1
+                    height: 1
+                    color: "#FFFFFF"
+                }
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 1
+                    width: 1
+                    color: "#FFFFFF"
+                }
+
+                // XP GroupBox title chip
+                Rectangle {
+                    x: 10
+                    y: -8
+                    width: grpTitle.implicitWidth + 10
+                    height: 16
+                    color: "#ECE9D8"
+                    radius: 2
+
+                    Text {
+                        id: grpTitle
+                        anchors.centerIn: parent
+                        text: "护腰舒展动作指南"
+                        color: "#0046D5"
+                        font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                        font.pixelSize: 11
+                    }
+                }
+
+                Column {
+                    id: postureList
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.topMargin: 14
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 7
+
+                    Repeater {
+                        model: [
+                            { num: "01", badge: "#1F9D55", text: "起身离开座椅，双脚与肩同宽站立" },
+                            { num: "02", badge: "#E07B18", text: "双手叉腰缓缓后仰，保持 10 秒 × 3 组" },
+                            { num: "03", badge: "#1C7ED6", text: "远眺 6 米外景物 20 秒，放松眼颈" }
+                        ]
+
+                        Rectangle {
+                            id: tipCard
+                            required property var modelData
+                            width: parent.width
+                            height: 30
+                            radius: 3
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#FFFFFF" }
+                                GradientStop { position: 1.0; color: "#E8E4D3" }
+                            }
+                            border.color: "#C4BFAC"
+                            border.width: 1
+
+                            Row {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 7
+                                spacing: 8
+
+                                Rectangle {
+                                    width: 24
+                                    height: 18
+                                    radius: 3
+                                    color: tipCard.modelData.badge
+                                    border.color: "#FFFFFF"
+                                    border.width: 1
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: tipCard.modelData.num
+                                        color: "#FFFFFF"
+                                        font.family: "Consolas, monospace"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: tipCard.modelData.text
+                                    color: "#222222"
+                                    font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Sunken XP Status Strip
+            Rectangle {
+                width: parent.width
+                height: 24
+                radius: 2
+                color: "#E4E0CE"
+                border.color: "#ACA899"
+                border.width: 1
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: "#FFFFFF"
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
+                    text: keyGuard.useVideoLayer
+                        ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
+                        : (keyGuard.use3DLayer && aquarium3DLoader.status === Loader.Ready
+                            ? "画布: Qt Quick 3D 实时水族馆 · 焦散光柱"
+                            : "画布: 内置 XP 2D 动态水族馆 (可放入 aquarium.mp4)")
+                    color: "#4B473D"
+                    font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                    font.pixelSize: 11
+                }
+            }
+
+            // 5. Snooze 5 minutes buffer button (only in forced lock mode)
+            Rectangle {
+                id: snoozeLockBtn
+                visible: !controller.instantMode
+                width: parent.width
+                height: 36
+                radius: 5
+                border.color: snoozeLockMouse.containsMouse ? "#E6971E" : "#8A6D1C"
+                border.width: 1.4
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: snoozeLockMouse.pressed ? "#D4CFC0" : "#FFFDF4" }
+                    GradientStop { position: 0.5; color: snoozeLockMouse.pressed ? "#E3DFD0" : "#F5E7B8" }
+                    GradientStop { position: 1.0; color: snoozeLockMouse.pressed ? "#EDEAE0" : "#E0C97E" }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1.5
+                    radius: 3.5
+                    color: "transparent"
+                    border.color: snoozeLockMouse.pressed ? "#8E8A7A" : "#FFFFFF"
+                    border.width: 1
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "推迟 5 分钟 (暂缓本次锁屏，先忙完手头事)"
+                    color: "#3A2800"
+                    font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: snoozeLockMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: controller.snoozeFiveMinutes()
+                }
+            }
+
+            // 6. Skeuomorphic XP 3D Action Button
+            //    - Instant Mode: single click exit
+            //    - Forced Mode: 20 rapid clicks emergency unlock
+            Rectangle {
+                id: escapeBtn
+                width: parent.width
+                height: 40
+                radius: 5
+                border.color: escapeMouse.containsMouse
+                    ? "#E6971E"
+                    : (controller.instantMode ? "#1E6B28" : (controller.escapeClicks > 0 ? "#B83B28" : "#003C74"))
+                border.width: 1.5
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: escapeMouse.pressed
+                            ? "#D4CFC0"
+                            : (controller.instantMode
+                                ? "#E6FFE8"
+                                : (controller.escapeClicks > 0 ? "#FFE8E2" : "#FFFFFF"))
+                    }
+                    GradientStop {
+                        position: 0.48
+                        color: escapeMouse.pressed
+                            ? "#E2DFD0"
+                            : (controller.instantMode
+                                ? "#BEEAC4"
+                                : (controller.escapeClicks > 0 ? "#FFD1C7" : "#ECE9D8"))
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: escapeMouse.pressed
+                            ? "#EDEAE0"
+                            : (controller.instantMode
+                                ? "#92D69B"
+                                : (controller.escapeClicks > 0 ? "#F5B8AA" : "#CFCAB6"))
+                    }
+                }
+
+                // Inner raised highlight rim
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1.5
+                    radius: 3.5
+                    color: "transparent"
+                    border.color: escapeMouse.pressed ? "#8E8A7A" : "#FFFFFF"
+                    border.width: 1
+                }
+
+                // Click progress bar along bottom edge of forced escape button
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 3
+                    height: 4
+                    radius: 1.5
+                    width: Math.max(0, (parent.width - 6) * (controller.escapeClicks / 20.0))
+                    color: "#D9361E"
+                    visible: !controller.instantMode && controller.escapeClicks > 0
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: controller.instantMode
+                        ? "退出立马锁屏 (点击此处或屏幕任意位置)"
+                        : (controller.escapeClicks > 0
+                            ? ("继续快速连击解锁！还剩 " + (20 - controller.escapeClicks) + " 次")
+                            : "紧急逃生解锁 (需连续快击 20 次)")
+                    color: controller.instantMode
+                        ? "#0C4A17"
+                        : (controller.escapeClicks > 0 ? "#9C1E0C" : "#111111")
+                    font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: escapeMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (controller.instantMode) {
+                            controller.exitInstantLock()
+                        } else {
+                            controller.registerEscapeClick()
+                            keyGuard.forceActiveFocus()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
