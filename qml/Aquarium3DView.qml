@@ -12,7 +12,7 @@ Item {
 
     // Extracted Marine Aquarium 3 asset catalog (meshes + textures + fish presets)
     MA3AssetCatalog { id: ma3Catalog }
-    readonly property bool useExtracted: ma3Catalog.hasExtractedAssets
+    readonly property bool useExtracted: ma3Catalog ? ma3Catalog.hasExtractedAssets : false
 
     // Shared geometries
     BubbleGeometry { id: sharedBubbleGeometry }
@@ -93,45 +93,41 @@ Item {
         }
         fishState = fs
 
+        // Concentrated fine bubble columns (authentic MA3 aerator stream instead of full-tank scatter)
         var vents = useExtracted ? [
-            { x: -112, z: -36 },
-            { x: -34,  z: -42 },
-            { x: 46,   z: -32 },
-            { x: 132,  z: -36 }
+            { x: 72,  z: -34, spread: 3.4, radBase: 0.28, radStep: 0.11 },
+            { x: 72,  z: -34, spread: 2.6, radBase: 0.24, radStep: 0.10 },
+            { x: 72,  z: -34, spread: 3.8, radBase: 0.30, radStep: 0.12 },
+            { x: -66, z: -38, spread: 2.6, radBase: 0.22, radStep: 0.08 }
         ] : [
-            { x: -215, z: -110 },
-            { x: -95,  z: -155 },
-            { x: 10,   z: -140 },
-            { x: 135,  z: -165 },
-            { x: 225,  z: -95  }
+            { x: -215, z: -110, spread: 18.0, radBase: 1.2, radStep: 0.55 },
+            { x: 135,  z: -165, spread: 18.0, radBase: 1.2, radStep: 0.55 }
         ]
         var bs = []
-        var yMin = useExtracted ? -32.0 : -115.0
-        var ySpan = useExtracted ? 128.0 : 265.0
-        var spread = useExtracted ? 22.0 : 48.0
-        var speedBase = useExtracted ? 13.0 : 26.0
-        var speedStep = useExtracted ? 4.2 : 8.5
-        var radBase = useExtracted ? 0.65 : 1.5
-        var radStep = useExtracted ? 0.32 : 0.95
-        var wobBase = useExtracted ? 1.8 : 4.5
-        var wobStep = useExtracted ? 0.9 : 2.5
+        var yMin = useExtracted ? -30.0 : -115.0
+        var ySpan = useExtracted ? 124.0 : 265.0
+        var speedBase = useExtracted ? 16.0 : 26.0
+        var speedStep = useExtracted ? 3.8 : 8.5
+        var wobBase = useExtracted ? 0.75 : 3.2
+        var wobStep = useExtracted ? 0.35 : 1.6
+        var bubbleCount = bubbleInstanceList.instances.length
 
-        for (var b = 0; b < 54; ++b) {
+        for (var b = 0; b < bubbleCount; ++b) {
             var v = vents[b % vents.length]
             var pseudo = Math.sin(b * 12.9898) * 43758.5453
             var frac = pseudo - Math.floor(pseudo)
             var frac2 = (Math.sin((b + 7) * 78.233) * 19341.23) % 1
             if (frac2 < 0) frac2 += 1
-            var rad = radBase + (b % 4) * radStep
+            var rad = v.radBase + (b % 4) * v.radStep
             bs.push({
-                bx: v.x + (frac - 0.5) * spread,
+                bx: v.x + (frac - 0.5) * v.spread,
                 y: yMin + frac2 * ySpan,
-                bz: v.z + (frac2 - 0.5) * spread,
+                bz: v.z + (frac2 - 0.5) * v.spread,
                 speed: speedBase + (b % 5) * speedStep,
                 radius: rad,
                 wobbleAmp: wobBase + (b % 3) * wobStep,
-                wobbleFreq: 1.6 + (b % 4) * 0.45,
-                phase: b * 0.73
+                wobbleFreq: 2.0 + (b % 4) * 0.45,
+                phase: b * 0.89
             })
             var entry = bubbleInstanceList.instances[b]
             if (entry) {
@@ -149,13 +145,13 @@ Item {
         var obstacles = useExtracted ? ma3Obstacles : fallbackObstacles
         var activeRepeater = useExtracted ? ma3FishRepeater : fallbackFishRepeater
 
-        var xBound = useExtracted ? 136.0 : 235.0
-        var yTop = useExtracted ? 58.0 : 96.0
-        var yBot = useExtracted ? -12.0 : -68.0
-        var zFront = useExtracted ? 40.0 : 78.0
-        var zBack = useExtracted ? -32.0 : -205.0
-        var wanderScale = useExtracted ? 4.8 : 10.0
-        var sepRadius = useExtracted ? 24.0 : 42.0
+        var xBound = useExtracted ? 116.0 : 235.0
+        var yTop = useExtracted ? 56.0 : 96.0
+        var yBot = useExtracted ? -4.0 : -68.0
+        var zFront = useExtracted ? 38.0 : 78.0
+        var zBack = useExtracted ? -18.0 : -205.0
+        var wanderScale = useExtracted ? 4.6 : 10.0
+        var sepRadius = useExtracted ? 22.0 : 42.0
 
         // 1. Update 3D fish school with gentle wandering, separation & reef avoidance
         for (var i = 0; i < fs.length; ++i) {
@@ -276,14 +272,14 @@ Item {
         }
     }
 
-    // Authentic Marine Aquarium deep-ocean vertical water gradient backdrop
+    // Authentic Marine Aquarium 3 rich cobalt-navy underwater backdrop
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.00; color: "#156EB8" }
-            GradientStop { position: 0.28; color: "#0B4D92" }
-            GradientStop { position: 0.68; color: "#042E63" }
-            GradientStop { position: 1.00; color: "#02183B" }
+            GradientStop { position: 0.00; color: "#083A6E" }
+            GradientStop { position: 0.26; color: "#042754" }
+            GradientStop { position: 0.65; color: "#02183A" }
+            GradientStop { position: 1.00; color: "#010D22" }
         }
     }
 
@@ -296,13 +292,14 @@ Item {
             backgroundMode: SceneEnvironment.Transparent
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: SceneEnvironment.Medium
+            tonemapMode: SceneEnvironment.TonemapModeFilmic
             fog: Fog {
                 enabled: true
-                color: "#083D74"
+                color: "#021838"
                 depthEnabled: true
-                depthNear: root.useExtracted ? 275 : 165
-                depthFar: root.useExtracted ? 540 : 980
-                depthCurve: 1.1
+                depthNear: root.useExtracted ? 318 : 195
+                depthFar: root.useExtracted ? 680 : 980
+                depthCurve: 1.45
             }
         }
 
@@ -310,8 +307,8 @@ Item {
             id: mainCamera
             position: root.useExtracted
                 ? Qt.vector3d(
-                    Math.sin(root.elapsed * 0.085) * 44.0,
-                    20.0 + Math.cos(root.elapsed * 0.14) * 1.5,
+                    Math.sin(root.elapsed * 0.085) * 38.0,
+                    20.0 + Math.cos(root.elapsed * 0.14) * 1.4,
                     248.0
                 )
                 : Qt.vector3d(
@@ -320,32 +317,32 @@ Item {
                     345.0
                 )
             eulerRotation: root.useExtracted
-                ? Qt.vector3d(0.0, Math.sin(root.elapsed * 0.085) * -1.8, 0.0)
+                ? Qt.vector3d(0.0, Math.sin(root.elapsed * 0.085) * -1.6, 0.0)
                 : Qt.vector3d(-4.0, Math.sin(root.elapsed * 0.10) * 1.4, 0.0)
             clipNear: 15
             clipFar: 1800
             fieldOfView: root.useExtracted ? 27 : 48
         }
 
-        // Overhead underwater aquarium sunlight
+        // Grounded overhead aquarium sunlight with rich dark-cave shadow contrast
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-52, -16, 0)
-            color: "#DFF8FF"
-            brightness: root.useExtracted ? 1.55 : 1.45
-            ambientColor: root.useExtracted ? "#3A79AE" : "#14497B"
+            eulerRotation: Qt.vector3d(-54, -18, 0)
+            color: "#B4E6FF"
+            brightness: root.useExtracted ? 0.86 : 1.10
+            ambientColor: root.useExtracted ? "#0E2D4C" : "#0B2948"
         }
 
-        // Front gentle glass bounce light so fish colors & coral crevices pop crisply
+        // Subtle cool front fill light so fish scales facing the glass stay clear
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-10, 18, 0)
-            color: "#9ADBF8"
-            brightness: root.useExtracted ? 0.58 : 0.35
+            eulerRotation: Qt.vector3d(-8, 16, 0)
+            color: "#5EA6D8"
+            brightness: root.useExtracted ? 0.24 : 0.22
         }
 
         // Shared animated lightplay caustics texture (extracted from LIGHTPLAY.DDS)
         Texture {
             id: ma3CausticsTexture
-            source: ma3Catalog.causticsTextureUrl
+            source: ma3Catalog ? ma3Catalog.causticsTextureUrl : ""
             tilingModeHorizontal: Texture.Repeat
             tilingModeVertical: Texture.Repeat
             generateMipmaps: true
@@ -359,7 +356,7 @@ Item {
             // Full 34-mesh coral reef tank (gravel floor, cave, elkhorn, corals, anemones, sea fans, clam)
             Repeater3D {
                 id: ma3TankRepeater
-                model: root.useExtracted ? ma3Catalog.tankMeshes : []
+                model: root.useExtracted && ma3Catalog ? ma3Catalog.tankMeshes : []
 
                 Model {
                     id: reefPart
@@ -385,19 +382,19 @@ Item {
                         }
                         property real uTime: root.elapsed
                         property real uAlphaCutoff: 0.30
-                        property real uCausticStrength: 0.92
+                        property real uCausticStrength: 0.30
                     }
                 }
             }
 
             // Starfish resting naturally on the front gravel bed between coral & giant clam
             Model {
-                visible: root.useExtracted && Boolean(ma3Catalog.starfish.available)
+                visible: root.useExtracted && ma3Catalog && Boolean(ma3Catalog.starfish.available)
                 position: Qt.vector3d(16, -32, -8)
                 eulerRotation: Qt.vector3d(26, -18, 6)
                 scale: Qt.vector3d(0.56, 0.56, 0.56)
                 geometry: MA3MeshGeometry {
-                    meshSource: ma3Catalog.starfish.available ? ma3Catalog.starfish.meshPath : ""
+                    meshSource: ma3Catalog && ma3Catalog.starfish.available ? ma3Catalog.starfish.meshPath : ""
                 }
                 materials: CustomMaterial {
                     shadingMode: CustomMaterial.Shaded
@@ -406,7 +403,7 @@ Item {
                     property TextureInput uBaseMap: TextureInput {
                         enabled: true
                         texture: Texture {
-                            source: ma3Catalog.starfish.available ? ma3Catalog.starfish.textureUrl : ""
+                            source: ma3Catalog && ma3Catalog.starfish.available ? ma3Catalog.starfish.textureUrl : ""
                             generateMipmaps: true
                             mipFilter: Texture.Linear
                         }
@@ -417,14 +414,14 @@ Item {
                     }
                     property real uTime: root.elapsed
                     property real uAlphaCutoff: 0.30
-                    property real uCausticStrength: 0.85
+                    property real uCausticStrength: 0.26
                 }
             }
 
             // 12 Authentic MA3 3D Tropical Fish with sinusoidal tail wagging & original textures
             Repeater3D {
                 id: ma3FishRepeater
-                model: root.useExtracted ? ma3Catalog.fishList : []
+                model: root.useExtracted && ma3Catalog ? ma3Catalog.fishList : []
 
                 Model {
                     id: ma3FishModel
@@ -528,7 +525,7 @@ Item {
             }
         }
 
-        // Instanced 3D Rising Bubbles (single GPU instanced draw call)
+        // Instanced 3D Rising Bubbles (concentrated fine MA3 aerator streams)
         Model {
             geometry: sharedBubbleGeometry
             instancing: InstanceList {
@@ -545,21 +542,15 @@ Item {
                     InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
                     InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
                     InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
-                    InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {},
                     InstanceListEntry {}, InstanceListEntry {}, InstanceListEntry {}
                 ]
             }
             materials: PrincipledMaterial {
-                baseColor: "#D6FAFF"
-                opacity: 0.45
-                roughness: 0.04
+                baseColor: "#B8EEFF"
+                opacity: 0.34
+                roughness: 0.06
                 metalness: 0.08
-                specularAmount: 1.0
+                specularAmount: 0.9
                 lighting: PrincipledMaterial.FragmentLighting
             }
         }

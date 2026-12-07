@@ -1,11 +1,5 @@
-VARYING vec3 vLocalPos;
-VARYING vec2 vUv;
-
-void VMAIN()
+void MAIN()
 {
-    vLocalPos = VERTEX;
-    vUv = UV0;
-
     // Fish nose is at +Z, tail extends toward -Z.
     // Keep head steady and smoothly increase sinusoidal wave amplitude toward the tail.
     float halfLen = max(uBodyHalfLen, 1.0);
@@ -20,5 +14,7 @@ void VMAIN()
 
     // Approximate lateral normal tilt for realistic shimmering specular highlights
     float dSwayDz = cos(wavePhase) * kWave * uTailAmp * weight;
-    NORMAL = normalize(vec3(NORMAL.x, NORMAL.y, NORMAL.z - dSwayDz * 0.50));
+    vec3 tiltedNormal = vec3(NORMAL.x, NORMAL.y, NORMAL.z - dSwayDz * 0.45);
+    float nLen = length(tiltedNormal);
+    NORMAL = nLen > 1e-4 ? (tiltedNormal / nLen) : vec3(0.0, 1.0, 0.0);
 }

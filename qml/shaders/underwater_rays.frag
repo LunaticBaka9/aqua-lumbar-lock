@@ -30,40 +30,32 @@ float noise(vec2 p) {
 void main() {
     vec2 uv = qt_TexCoord0;
 
-    // Diagonal sunbeam coordinates sloping gently down-right
-    float rayCoord = (uv.x - 0.18) * 1.15 - uv.y * 0.32;
-    float sway = sin(uTime * 0.42) * 0.04;
+    // Subtle upper-water volumetric sunlight shafts (keep reef & fish crisp, zero white veil)
+    float rayCoord = (uv.x - 0.16) * 1.15 - uv.y * 0.30;
+    float sway = sin(uTime * 0.38) * 0.035;
 
-    float r1 = pow(max(0.0, sin((rayCoord + sway) * 11.0 + uTime * 0.55) * 0.5 + 0.5), 3.2);
-    float r2 = pow(max(0.0, sin((rayCoord - sway * 0.7) * 18.0 - uTime * 0.35 + 1.7) * 0.5 + 0.5), 4.0);
-    float r3 = noise(vec2(rayCoord * 6.5 + uTime * 0.14, uv.y * 1.4));
+    float r1 = pow(max(0.0, sin((rayCoord + sway) * 10.5 + uTime * 0.48) * 0.5 + 0.5), 3.6);
+    float r2 = pow(max(0.0, sin((rayCoord - sway * 0.7) * 17.0 - uTime * 0.30 + 1.7) * 0.5 + 0.5), 4.4);
+    float r3 = noise(vec2(rayCoord * 6.0 + uTime * 0.12, uv.y * 1.4));
 
-    // Fade rays smoothly from top surface downward
-    float verticalFade = smoothstep(0.92, 0.0, uv.y);
-    float beam = (r1 * 0.52 + r2 * 0.34 + r3 * 0.28) * verticalFade;
+    // Concentrate light rays in the top 65% of open water so lower reef stays rich and contrasty
+    float verticalFade = smoothstep(0.68, 0.0, uv.y);
+    float beam = (r1 * 0.50 + r2 * 0.32 + r3 * 0.22) * verticalFade;
 
-    // Top surface caustic shimmer band
-    float surfWave = noise(vec2(uv.x * 12.0 + uTime * 0.65, uv.y * 18.0 - uTime * 0.35));
-    float surfaceGlow = smoothstep(0.24, 0.0, uv.y) * (0.35 + 0.65 * surfWave);
+    // Gentle top water-surface ripple highlight
+    float surfWave = noise(vec2(uv.x * 11.0 + uTime * 0.58, uv.y * 16.0 - uTime * 0.30));
+    float surfaceGlow = smoothstep(0.18, 0.0, uv.y) * (0.25 + 0.75 * surfWave);
 
-    // Subtle floating underwater plankton sparkles
-    vec2 speckUv = vec2(uv.x * uAspect * 14.0, uv.y * 14.0 - uTime * 0.12);
-    vec2 cell = floor(speckUv);
-    vec2 local = fract(speckUv) - 0.5;
-    float rnd = hash21(cell);
-    vec2 jitter = vec2(sin(uTime * 0.7 + rnd * 6.28), cos(uTime * 0.5 + rnd * 6.28)) * 0.25;
-    float speck = smoothstep(0.08, 0.01, length(local - jitter)) * step(0.84, rnd) * 0.22;
+    // Subtle deep-water edge vignette for grounded Marine Aquarium 3 depth
+    vec2 centered = (uv - 0.5) * vec2(1.04, 1.12);
+    float vig = smoothstep(0.48, 0.98, length(centered));
 
-    // Gentle deep-water peripheral vignette
-    vec2 centered = (uv - 0.5) * vec2(1.05, 1.15);
-    float vig = smoothstep(0.45, 0.96, length(centered));
+    vec3 rayColor = vec3(0.24, 0.68, 0.92) * (beam * 0.11 + surfaceGlow * 0.10);
+    vec3 vigTint = vec3(0.0, 0.02, 0.08);
 
-    vec3 rayColor = vec3(0.46, 0.88, 1.0) * (beam * 0.24 + surfaceGlow * 0.22 + speck);
-    vec3 vigTint = vec3(0.0, 0.04, 0.12);
-
-    float rayAlpha = clamp(beam * 0.22 + surfaceGlow * 0.20 + speck, 0.0, 0.42);
-    float vigAlpha = vig * 0.34;
-    float outAlpha = clamp(rayAlpha + vigAlpha, 0.0, 0.55);
+    float rayAlpha = clamp(beam * 0.10 + surfaceGlow * 0.09, 0.0, 0.18);
+    float vigAlpha = vig * 0.28;
+    float outAlpha = clamp(rayAlpha + vigAlpha, 0.0, 0.40);
 
     vec3 finalRgb = rayColor + vigTint * vigAlpha;
     fragColor = vec4(finalRgb * qt_Opacity, outAlpha * qt_Opacity);

@@ -1,6 +1,3 @@
-VARYING vec3 vLocalPos;
-VARYING vec2 vUv;
-
 float causticFlicker(vec2 p, float t)
 {
     float a = sin(p.x * 0.045 + t * 1.4) * cos(p.y * 0.045 - t * 1.1);
@@ -10,10 +7,10 @@ float causticFlicker(vec2 p, float t)
 
 void MAIN()
 {
-    // vUv.x: 0.0 = tail tip, 1.0 = nose tip
-    // vUv.y: 0.0 = belly, 1.0 = dorsal top
-    float u = vUv.x;
-    float v = vUv.y;
+    // UV0.x: 0.0 = tail tip, 1.0 = nose tip
+    // UV0.y: 0.0 = belly, 1.0 = dorsal top
+    float u = UV0.x;
+    float v = UV0.y;
 
     vec3 col = vec3(1.0, 0.45, 0.12);
 
