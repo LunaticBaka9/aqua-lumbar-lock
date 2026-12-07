@@ -10,9 +10,5 @@ dist/
 *.spec
 AquaLumbarLock.exe
 
-# User-provided external media assets (keep outside git)
-aquarium.mp4
-chime.wav
-chime.ogg
-chime.oga
-chime.mp3
+# Extracted proprietary MA3 assets (local only, never commit)
+assets/extracted/

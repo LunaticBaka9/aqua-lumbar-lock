@@ -1,14 +1,133 @@
-"""Procedural 3D aquarium geometries (QQuick3DGeometry) for Qt Quick 3D."""
+"""3D aquarium geometries (extracted MA3 meshes + procedural fallback) for Qt Quick 3D."""
 
 from __future__ import annotations
 
+import json
 import math
 import struct
+from pathlib import Path
 
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import Property, QByteArray, QObject, QUrl, Signal
 from PySide6.QtGui import QVector3D
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick3D import QQuick3DGeometry
+
+from platform_compat import resolve_resource
+
+_MA3_HEADER_STRUCT = struct.Struct("<4sII6f")
+
+# Curated showcase of 12 iconic Marine Aquarium 3 tropical fish species.
+# Scales (0.62..0.78) match original MA3 reef-to-fish proportions so corals stay clear.
+_FISH_PRESETS: tuple[dict, ...] = (
+    {
+        "species": "emperor_angelfish",
+        "scale": 0.72,
+        "pos": (-52.0, 28.0, 8.0),
+        "vel": (16.5, 1.2, -2.2),
+        "tailSpeed": 4.8,
+        "tailAmp": 0.90,
+        "phase": 0.2,
+    },
+    {
+        "species": "regal_tang",
+        "scale": 0.70,
+        "pos": (54.0, 36.0, 4.0),
+        "vel": (-18.5, -1.4, 2.6),
+        "tailSpeed": 5.6,
+        "tailAmp": 0.98,
+        "phase": 1.1,
+    },
+    {
+        "species": "yellow_tang",
+        "scale": 0.74,
+        "pos": (-84.0, 12.0, 18.0),
+        "vel": (19.0, 1.6, -2.8),
+        "tailSpeed": 5.9,
+        "tailAmp": 1.02,
+        "phase": 2.0,
+    },
+    {
+        "species": "percula_clownfish",
+        "scale": 0.78,
+        "pos": (76.0, 2.0, 18.0),
+        "vel": (-14.5, 1.4, -1.6),
+        "tailSpeed": 6.6,
+        "tailAmp": 1.10,
+        "phase": 2.9,
+    },
+    {
+        "species": "percula_clownfish",
+        "scale": 0.66,
+        "pos": (92.0, -4.0, 12.0),
+        "vel": (-13.8, 1.0, 1.8),
+        "tailSpeed": 7.0,
+        "tailAmp": 1.14,
+        "phase": 3.7,
+    },
+    {
+        "species": "longfin_bannerfish",
+        "scale": 0.76,
+        "pos": (12.0, 46.0, -10.0),
+        "vel": (-15.5, -1.1, 2.4),
+        "tailSpeed": 4.6,
+        "tailAmp": 0.86,
+        "phase": 4.4,
+    },
+    {
+        "species": "flame_angelfish",
+        "scale": 0.76,
+        "pos": (-16.0, 4.0, 24.0),
+        "vel": (16.5, 1.4, -2.0),
+        "tailSpeed": 6.3,
+        "tailAmp": 1.04,
+        "phase": 5.1,
+    },
+    {
+        "species": "copperband_butterflyfish",
+        "scale": 0.70,
+        "pos": (68.0, 18.0, -8.0),
+        "vel": (-16.0, 0.9, 2.8),
+        "tailSpeed": 5.2,
+        "tailAmp": 0.92,
+        "phase": 0.7,
+    },
+    {
+        "species": "clown_triggerfish",
+        "scale": 0.68,
+        "pos": (-108.0, 44.0, -14.0),
+        "vel": (17.5, -1.3, 2.2),
+        "tailSpeed": 4.8,
+        "tailAmp": 0.84,
+        "phase": 1.6,
+    },
+    {
+        "species": "powder_blue_tang",
+        "scale": 0.70,
+        "pos": (22.0, 14.0, -18.0),
+        "vel": (18.5, 1.2, 1.8),
+        "tailSpeed": 5.7,
+        "tailAmp": 0.96,
+        "phase": 2.5,
+    },
+    {
+        "species": "royal_gramma",
+        "scale": 0.74,
+        "pos": (-46.0, -4.0, 14.0),
+        "vel": (15.0, 1.6, -1.4),
+        "tailSpeed": 6.8,
+        "tailAmp": 1.08,
+        "phase": 4.1,
+    },
+    {
+        "species": "blue_damselfish",
+        "scale": 0.70,
+        "pos": (36.0, 52.0, 16.0),
+        "vel": (-20.0, -1.0, -2.0),
+        "tailSpeed": 7.2,
+        "tailAmp": 1.12,
+        "phase": 4.9,
+    },
+)
 
 
 def _normalize(x: float, y: float, z: float) -> tuple[float, float, float]:
@@ -16,6 +135,32 @@ def _normalize(x: float, y: float, z: float) -> tuple[float, float, float]:
     if length < 1e-6:
         return (0.0, 1.0, 0.0)
     return (x / length, y / length, z / length)
+
+
+def _configure_standard_attributes(geom: QQuick3DGeometry) -> None:
+    """Attach standard interleaved (pos3, norm3, uv2) float32 + uint32 index layout."""
+    geom.setStride(32)
+    geom.setPrimitiveType(QQuick3DGeometry.PrimitiveType.Triangles)
+    geom.addAttribute(
+        QQuick3DGeometry.Attribute.Semantic.PositionSemantic,
+        0,
+        QQuick3DGeometry.Attribute.ComponentType.F32Type,
+    )
+    geom.addAttribute(
+        QQuick3DGeometry.Attribute.Semantic.NormalSemantic,
+        12,
+        QQuick3DGeometry.Attribute.ComponentType.F32Type,
+    )
+    geom.addAttribute(
+        QQuick3DGeometry.Attribute.Semantic.TexCoordSemantic,
+        24,
+        QQuick3DGeometry.Attribute.ComponentType.F32Type,
+    )
+    geom.addAttribute(
+        QQuick3DGeometry.Attribute.Semantic.IndexSemantic,
+        0,
+        QQuick3DGeometry.Attribute.ComponentType.U32Type,
+    )
 
 
 def _upload_mesh(
@@ -45,30 +190,238 @@ def _upload_mesh(
 
     geom.setVertexData(QByteArray(bytes(vbuf)))
     geom.setIndexData(QByteArray(ibuf))
-    geom.setStride(32)
     geom.setBounds(QVector3D(min_x, min_y, min_z), QVector3D(max_x, max_y, max_z))
-    geom.setPrimitiveType(QQuick3DGeometry.PrimitiveType.Triangles)
-    geom.addAttribute(
-        QQuick3DGeometry.Attribute.Semantic.PositionSemantic,
-        0,
-        QQuick3DGeometry.Attribute.ComponentType.F32Type,
-    )
-    geom.addAttribute(
-        QQuick3DGeometry.Attribute.Semantic.NormalSemantic,
-        12,
-        QQuick3DGeometry.Attribute.ComponentType.F32Type,
-    )
-    geom.addAttribute(
-        QQuick3DGeometry.Attribute.Semantic.TexCoordSemantic,
-        24,
-        QQuick3DGeometry.Attribute.ComponentType.F32Type,
-    )
-    geom.addAttribute(
-        QQuick3DGeometry.Attribute.Semantic.IndexSemantic,
-        0,
-        QQuick3DGeometry.Attribute.ComponentType.U32Type,
-    )
+    _configure_standard_attributes(geom)
     geom.update()
+
+
+class MA3MeshGeometry(QQuick3DGeometry):
+    """Fast binary loader for extracted Marine Aquarium 3 ('MA3M') meshes."""
+
+    meshSourceChanged = Signal()
+    geometryStatsChanged = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._mesh_source = ""
+        self._vertex_count = 0
+        self._triangle_count = 0
+
+    def _get_mesh_source(self) -> str:
+        return self._mesh_source
+
+    def _set_mesh_source(self, source: str) -> None:
+        normalized = str(source or "").strip()
+        if normalized == self._mesh_source:
+            return
+        self._mesh_source = normalized
+        self.meshSourceChanged.emit()
+        self._load_binary_mesh()
+
+    meshSource = Property(
+        str, _get_mesh_source, _set_mesh_source, notify=meshSourceChanged
+    )
+
+    def _get_vertex_count(self) -> int:
+        return self._vertex_count
+
+    def _get_triangle_count(self) -> int:
+        return self._triangle_count
+
+    vertexCount = Property(int, _get_vertex_count, notify=geometryStatsChanged)
+    triangleCount = Property(int, _get_triangle_count, notify=geometryStatsChanged)
+
+    def _resolve_path(self) -> Path | None:
+        if not self._mesh_source:
+            return None
+        if self._mesh_source.startswith("file://"):
+            local = QUrl(self._mesh_source).toLocalFile()
+            return Path(local) if local else None
+        return Path(self._mesh_source)
+
+    def _load_binary_mesh(self) -> None:
+        self.clear()
+        self._vertex_count = 0
+        self._triangle_count = 0
+
+        path = self._resolve_path()
+        if path is None or not path.is_file():
+            self.geometryStatsChanged.emit()
+            self.update()
+            return
+
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            self.geometryStatsChanged.emit()
+            self.update()
+            return
+
+        if len(raw) < _MA3_HEADER_STRUCT.size:
+            self.geometryStatsChanged.emit()
+            self.update()
+            return
+
+        magic, n_verts, n_indices, min_x, min_y, min_z, max_x, max_y, max_z = (
+            _MA3_HEADER_STRUCT.unpack_from(raw, 0)
+        )
+        v_bytes = n_verts * 32
+        i_bytes = n_indices * 4
+        if (
+            magic != b"MA3M"
+            or n_verts == 0
+            or n_indices == 0
+            or len(raw) < _MA3_HEADER_STRUCT.size + v_bytes + i_bytes
+        ):
+            self.geometryStatsChanged.emit()
+            self.update()
+            return
+
+        v_start = _MA3_HEADER_STRUCT.size
+        i_start = v_start + v_bytes
+        self.setVertexData(QByteArray(raw[v_start:i_start]))
+        self.setIndexData(QByteArray(raw[i_start : i_start + i_bytes]))
+        self.setBounds(QVector3D(min_x, min_y, min_z), QVector3D(max_x, max_y, max_z))
+        _configure_standard_attributes(self)
+        self._vertex_count = n_verts
+        self._triangle_count = n_indices // 3
+        self.geometryStatsChanged.emit()
+        self.update()
+
+
+class MA3AssetCatalog(QObject):
+    """Exposes extracted MA3 coral reef meshes, textures, and curated fish roster."""
+
+    catalogChanged = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._has_extracted_assets = False
+        self._tank_meshes: list[dict] = []
+        self._fish_list: list[dict] = []
+        self._starfish: dict = {}
+        self._caustics_texture_url = ""
+        self._bubbles_texture_url = ""
+        self._load_manifest()
+
+    @staticmethod
+    def _file_url(path: Path) -> str:
+        return QUrl.fromLocalFile(str(path.resolve())).toString()
+
+    def _load_manifest(self) -> None:
+        manifest_path = resolve_resource("assets", "extracted", "manifest.json")
+        if not manifest_path.is_file():
+            return
+
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+
+        base_dir = manifest_path.parent
+        caustics_rel = str(data.get("caustics_texture", "")).strip()
+        bubbles_rel = str(data.get("bubbles_texture", "")).strip()
+        caustics_path = base_dir / caustics_rel if caustics_rel else Path()
+        bubbles_path = base_dir / bubbles_rel if bubbles_rel else Path()
+        if caustics_path.is_file():
+            self._caustics_texture_url = self._file_url(caustics_path)
+        if bubbles_path.is_file():
+            self._bubbles_texture_url = self._file_url(bubbles_path)
+
+        tank_items: list[dict] = []
+        for entry in data.get("tank_meshes", []):
+            mesh_path = base_dir / str(entry.get("file", ""))
+            tex_rel = str(entry.get("texture", ""))
+            tex_path = base_dir / tex_rel if tex_rel else Path()
+            if not mesh_path.is_file() or not tex_path.is_file():
+                continue
+            tank_items.append(
+                {
+                    "prop": str(entry.get("prop", "")),
+                    "meshPath": str(mesh_path.resolve()),
+                    "textureUrl": self._file_url(tex_path),
+                    "alphaCutout": bool(entry.get("alpha_cutout", True)),
+                }
+            )
+
+        star_raw = data.get("starfish")
+        if isinstance(star_raw, dict):
+            star_mesh = base_dir / str(star_raw.get("file", ""))
+            star_tex = base_dir / str(star_raw.get("texture", ""))
+            if star_mesh.is_file() and star_tex.is_file():
+                self._starfish = {
+                    "available": True,
+                    "meshPath": str(star_mesh.resolve()),
+                    "textureUrl": self._file_url(star_tex),
+                }
+
+        fish_dict = data.get("fish", {})
+        fish_items: list[dict] = []
+        if isinstance(fish_dict, dict):
+            for preset in _FISH_PRESETS:
+                species = preset["species"]
+                info = fish_dict.get(species)
+                if not isinstance(info, dict):
+                    continue
+                mesh_path = base_dir / str(info.get("file", ""))
+                tex_path = base_dir / str(info.get("texture", ""))
+                if not mesh_path.is_file() or not tex_path.is_file():
+                    continue
+                bmin = info.get("bounds_min", [0.0, 0.0, -14.0])
+                bmax = info.get("bounds_max", [0.0, 0.0, 14.0])
+                half_len = max(8.0, 0.5 * (float(bmax[2]) - float(bmin[2])))
+                px, py, pz = preset["pos"]
+                vx, vy, vz = preset["vel"]
+                fish_items.append(
+                    {
+                        "species": species,
+                        "meshPath": str(mesh_path.resolve()),
+                        "textureUrl": self._file_url(tex_path),
+                        "scale": float(preset["scale"]),
+                        "x": float(px),
+                        "y": float(py),
+                        "z": float(pz),
+                        "vx": float(vx),
+                        "vy": float(vy),
+                        "vz": float(vz),
+                        "tailSpeed": float(preset["tailSpeed"]),
+                        "tailAmp": float(preset["tailAmp"]),
+                        "phase": float(preset["phase"]),
+                        "bodyHalfLen": half_len,
+                    }
+                )
+
+        if tank_items and fish_items and self._caustics_texture_url:
+            self._tank_meshes = tank_items
+            self._fish_list = fish_items
+            self._has_extracted_assets = True
+
+    def _get_has_extracted_assets(self) -> bool:
+        return self._has_extracted_assets
+
+    def _get_tank_meshes(self) -> list[dict]:
+        return self._tank_meshes
+
+    def _get_fish_list(self) -> list[dict]:
+        return self._fish_list
+
+    def _get_starfish(self) -> dict:
+        return self._starfish
+
+    def _get_caustics_texture_url(self) -> str:
+        return self._caustics_texture_url
+
+    def _get_bubbles_texture_url(self) -> str:
+        return self._bubbles_texture_url
+
+    hasExtractedAssets = Property(
+        bool, _get_has_extracted_assets, notify=catalogChanged
+    )
+    tankMeshes = Property("QVariantList", _get_tank_meshes, notify=catalogChanged)
+    fishList = Property("QVariantList", _get_fish_list, notify=catalogChanged)
+    starfish = Property("QVariantMap", _get_starfish, notify=catalogChanged)
+    causticsTextureUrl = Property(str, _get_caustics_texture_url, notify=catalogChanged)
+    bubblesTextureUrl = Property(str, _get_bubbles_texture_url, notify=catalogChanged)
 
 
 def _append_fin_quad(
@@ -102,7 +455,7 @@ def _append_fin_quad(
 
 
 class FishGeometry(QQuick3DGeometry):
-    """Procedural 3D tropical fish mesh (nose at +Z, forked tail at -Z)."""
+    """Procedural 3D tropical fish mesh fallback (nose at +Z, forked tail at -Z)."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -112,7 +465,6 @@ class FishGeometry(QQuick3DGeometry):
         verts: list[tuple[float, float, float, float, float, float, float, float]] = []
         indices: list[int] = []
 
-        # Spine profile along u in [0, 1] (0 = tail peduncle end, 1 = nose tip)
         z_tail_tip = -22.0
         z_peduncle = -13.0
         z_nose = 18.0
@@ -120,7 +472,6 @@ class FishGeometry(QQuick3DGeometry):
         radials = 14
 
         def body_radii(t: float) -> tuple[float, float]:
-            # t in [0, 1]: 0 at peduncle, 1 at nose
             rx = 4.6 * math.sin(math.pi * (t**0.72)) + 0.35 * (1.0 - t)
             ry = 11.2 * math.sin(math.pi * (t**0.68)) + 1.4 * (1.0 - t)
             if t > 0.96:
@@ -154,7 +505,6 @@ class FishGeometry(QQuick3DGeometry):
                 d = a + 1
                 indices.extend([a, b, c, a, c, d])
 
-        # Forked caudal (tail) fin from z_peduncle to z_tail_tip
         _append_fin_quad(
             verts,
             indices,
@@ -181,8 +531,6 @@ class FishGeometry(QQuick3DGeometry):
             (0.24, 0.38),
             (1.0, 0.0, 0.0),
         )
-
-        # Dorsal fin along top ridge
         _append_fin_quad(
             verts,
             indices,
@@ -196,8 +544,6 @@ class FishGeometry(QQuick3DGeometry):
             (0.31, 0.72),
             (1.0, 0.0, 0.0),
         )
-
-        # Anal / ventral fin along lower belly
         _append_fin_quad(
             verts,
             indices,
@@ -211,8 +557,6 @@ class FishGeometry(QQuick3DGeometry):
             (0.30, 0.30),
             (1.0, 0.0, 0.0),
         )
-
-        # Left and right pectoral fins
         for side in (-1.0, 1.0):
             _append_fin_quad(
                 verts,
@@ -232,7 +576,7 @@ class FishGeometry(QQuick3DGeometry):
 
 
 class SeabedGeometry(QQuick3DGeometry):
-    """Undulating 3D coral-sand aquarium floor with dunes and raised back shelf."""
+    """Procedural coral-sand floor fallback when extracted assets are absent."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -282,7 +626,7 @@ class SeabedGeometry(QQuick3DGeometry):
 
 
 class CoralReefGeometry(QQuick3DGeometry):
-    """Procedural 3D reef mound with branching tubular staghorn coral arms."""
+    """Procedural reef mound fallback when extracted assets are absent."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -332,7 +676,6 @@ class CoralReefGeometry(QQuick3DGeometry):
         verts: list[tuple[float, float, float, float, float, float, float, float]] = []
         indices: list[int] = []
 
-        # Organic rocky base dome
         lat_segs = 8
         lon_segs = 14
         for i in range(lat_segs + 1):
@@ -362,7 +705,6 @@ class CoralReefGeometry(QQuick3DGeometry):
                 d = a + 1
                 indices.extend([a, c, b, a, d, c])
 
-        # Five branching coral arms
         branches = (
             (-16.0, 62.0, 8.0, 7.5, 2.2, -12.0, 6.0),
             (18.0, 72.0, -6.0, 8.2, 2.4, 14.0, -5.0),
@@ -372,67 +714,6 @@ class CoralReefGeometry(QQuick3DGeometry):
         )
         for spec in branches:
             self._add_branch(verts, indices, *spec)
-
-        _upload_mesh(self, verts, indices)
-
-
-class StoneMonumentGeometry(QQuick3DGeometry):
-    """Carved 3D arched aquarium centerpiece stone tablet."""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._build()
-
-    def _build(self) -> None:
-        verts: list[tuple[float, float, float, float, float, float, float, float]] = []
-        indices: list[int] = []
-
-        w = 72.0
-        h = 56.0
-        d = 14.0
-
-        # Build front/back arched profile + perimeter extrusion
-        profile: list[tuple[float, float]] = [(-w, -h), (w, -h), (w, h * 0.45)]
-        arch_steps = 12
-        for i in range(arch_steps + 1):
-            ang = (i / arch_steps) * math.pi
-            profile.append((w * math.cos(ang), h * 0.45 + h * 0.55 * math.sin(ang)))
-        profile.append((-w, h * 0.45))
-
-        n = len(profile)
-        # Front face (z = +d)
-        f_center = len(verts)
-        verts.append((0.0, 0.0, d, 0.0, 0.0, 1.0, 0.5, 0.5))
-        for px, py in profile:
-            verts.append(
-                (px, py, d, 0.0, 0.0, 1.0, (px / (2 * w)) + 0.5, (py / (2 * h)) + 0.5)
-            )
-        for i in range(n):
-            nxt = (i + 1) % n
-            indices.extend([f_center, f_center + 1 + i, f_center + 1 + nxt])
-
-        # Back face (z = -d)
-        b_center = len(verts)
-        verts.append((0.0, 0.0, -d, 0.0, 0.0, -1.0, 0.5, 0.5))
-        for px, py in profile:
-            verts.append(
-                (px, py, -d, 0.0, 0.0, -1.0, (px / (2 * w)) + 0.5, (py / (2 * h)) + 0.5)
-            )
-        for i in range(n):
-            nxt = (i + 1) % n
-            indices.extend([b_center, b_center + 1 + nxt, b_center + 1 + i])
-
-        # Side walls around perimeter
-        for i in range(n):
-            x0, y0 = profile[i]
-            x1, y1 = profile[(i + 1) % n]
-            nx, ny, nz = _normalize(y1 - y0, -(x1 - x0), 0.0)
-            s = len(verts)
-            verts.append((x0, y0, d, nx, ny, nz, 0.0, 0.0))
-            verts.append((x1, y1, d, nx, ny, nz, 1.0, 0.0))
-            verts.append((x1, y1, -d, nx, ny, nz, 1.0, 1.0))
-            verts.append((x0, y0, -d, nx, ny, nz, 0.0, 1.0))
-            indices.extend([s, s + 1, s + 2, s, s + 2, s + 3])
 
         _upload_mesh(self, verts, indices)
 
@@ -475,11 +756,10 @@ class BubbleGeometry(QQuick3DGeometry):
 
 
 def register_quick3d_types() -> None:
-    """Register procedural 3D geometry types under AquaLumbar3D 1.0."""
+    """Register MA3 mesh loader, asset catalog, and fallback 3D types."""
+    qmlRegisterType(MA3MeshGeometry, "AquaLumbar3D", 1, 0, "MA3MeshGeometry")
+    qmlRegisterType(MA3AssetCatalog, "AquaLumbar3D", 1, 0, "MA3AssetCatalog")
     qmlRegisterType(FishGeometry, "AquaLumbar3D", 1, 0, "FishGeometry")
     qmlRegisterType(SeabedGeometry, "AquaLumbar3D", 1, 0, "SeabedGeometry")
     qmlRegisterType(CoralReefGeometry, "AquaLumbar3D", 1, 0, "CoralReefGeometry")
-    qmlRegisterType(
-        StoneMonumentGeometry, "AquaLumbar3D", 1, 0, "StoneMonumentGeometry"
-    )
     qmlRegisterType(BubbleGeometry, "AquaLumbar3D", 1, 0, "BubbleGeometry")

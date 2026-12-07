@@ -38,7 +38,9 @@ aqua-lumbar-lock/
 ├── platform_compat.py                   # Wayland/X11/LayerShell 环境探测与资源路径解析
 ├── settings_store.py                    # 用户配置持久化 (~/.config/aqua-lumbar-lock/settings.json)
 ├── control_panel.py                     # Windows XP 经典复古控制面板 (QWidget)
-├── aquarium_3d.py                       # 程序化 3D 水族馆网格 (QQuick3DGeometry)
+├── aquarium_3d.py                       # MA3 提取网格加载器、资产目录与程序化兜底网格 (QQuick3DGeometry)
+├── tools/
+│   └── extract_ma3_assets.py            # 从本地原版 MA3 安装包/.scr 提取网格与贴图至 assets/extracted/
 ├── aquarium_canvas.py                   # 纯代码 XP 2D 动态水族馆与石碑实时时钟 (QQuickPaintedItem)
 ├── video_player.py                      # 基于 QMediaPlayer + QVideoSink 的视频帧渲染器
 ├── tray_icon.py                         # 系统托盘图标与右键菜单管理
@@ -133,9 +135,17 @@ sh ./aqua-lumbar-lock.sh --lock-now --test
 
 ---
 
-## 自定义背景视频与提示音
+## 自定义背景视频、3D 资产与提示音
 
-- **背景视频**：将循环 MP4 视频命名为 `aquarium.mp4` 放置于项目根目录即可自动生效；程序内置禁用 GPU DMABUF 探测的软解帧渲染管线（`video_player.py`），避免混合显卡 Wayland 环境首帧卡死。若删除或更换失败，会自动回退至内置 XP 水族馆动画。
+- **3D 实时水族馆（原版资产高还原）**：可通过本地原版 Marine Aquarium 3 安装包或 `marineaquarium3.scr` 运行提取脚本，将 34 组原版珊瑚礁网格、海星、20 种热带鱼 3D 网格及 51 张 RGBA 贴图（含 `lightplay.png` 动态焦散贴图）提取到被 `.gitignore` 忽略的 `assets/extracted/` 目录（不会向仓库提交版权二进制资源）：
+
+  ```sh
+  python3 tools/extract_ma3_assets.py "/path/to/Serene Screen Marine Aquarium Version 3 Deluxe Screensaver 2009"
+  # 立即预览 3D 水族馆模式（点击退出）
+  sh ./aqua-lumbar-lock.sh --instant-lock --background-mode 3d
+  ```
+
+- **背景视频**：将循环 MP4 视频命名为 `aquarium.mp4` 放置于项目根目录即可自动生效；程序内置禁用 GPU DMABUF 探测的软解帧渲染管线（`video_player.py`），避免混合显卡 Wayland 环境首帧卡死。若删除或更换失败，会自动回退至内置 3D / 2D 水族馆动画。
 - **提示音**：可在同级目录放置 `chime.wav`、`chime.ogg`、`chime.oga` 或 `chime.mp3` 替换默认的系统完成提示音。
 
 <details>
