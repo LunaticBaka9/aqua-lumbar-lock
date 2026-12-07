@@ -1,0 +1,978 @@
+{
+  "source": "marineaquarium3.scr",
+  "world_scale": 10.0,
+  "caustics_texture": "textures/lightplay.png",
+  "bubbles_texture": "textures/bubbles.png",
+  "tank_meshes": [
+    {
+      "file": "meshes/tank_floor15top_0.bin",
+      "verts": 1161,
+      "tris": 387,
+      "bounds_min": [
+        -250.72,
+        -39.81,
+        -75.99
+      ],
+      "bounds_max": [
+        241.79,
+        -20.52,
+        0.76
+      ],
+      "prop": "floor15top",
+      "texture": "textures/gravelfront.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_floorfront_0.bin",
+      "verts": 360,
+      "tris": 120,
+      "bounds_min": [
+        -198.95,
+        -44.96,
+        0.69
+      ],
+      "bounds_max": [
+        199.46,
+        -31.83,
+        0.7
+      ],
+      "prop": "floorfront",
+      "texture": "textures/gravelfront.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_cave_0.bin",
+      "verts": 798,
+      "tris": 266,
+      "bounds_min": [
+        -78.49,
+        -34.71,
+        -48.5
+      ],
+      "bounds_max": [
+        -15.51,
+        13.32,
+        -12.3
+      ],
+      "prop": "cave",
+      "texture": "textures/cave.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_cave_1.bin",
+      "verts": 216,
+      "tris": 72,
+      "bounds_min": [
+        -16.72,
+        -33.37,
+        -49.14
+      ],
+      "bounds_max": [
+        6.5,
+        5.99,
+        -20.0
+      ],
+      "prop": "cave",
+      "texture": "textures/cave2.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_cave_2.bin",
+      "verts": 321,
+      "tris": 107,
+      "bounds_min": [
+        -67.31,
+        -12.37,
+        -44.43
+      ],
+      "bounds_max": [
+        13.74,
+        20.52,
+        -23.23
+      ],
+      "prop": "cave",
+      "texture": "textures/corals.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_caveback_0.bin",
+      "verts": 120,
+      "tris": 40,
+      "bounds_min": [
+        -59.05,
+        -33.79,
+        -52.95
+      ],
+      "bounds_max": [
+        -24.7,
+        -6.48,
+        -23.38
+      ],
+      "prop": "caveback",
+      "texture": "textures/cave.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_cavefloor_0.bin",
+      "verts": 63,
+      "tris": 21,
+      "bounds_min": [
+        -67.36,
+        -33.75,
+        -52.91
+      ],
+      "bounds_max": [
+        -26.61,
+        -29.15,
+        -12.58
+      ],
+      "prop": "cavefloor",
+      "texture": "textures/corals.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_distance_0.bin",
+      "verts": 1197,
+      "tris": 399,
+      "bounds_min": [
+        -205.65,
+        -31.03,
+        -84.96
+      ],
+      "bounds_max": [
+        -115.97,
+        10.97,
+        -33.04
+      ],
+      "prop": "distance",
+      "texture": "textures/distance.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_distance_1.bin",
+      "verts": 195,
+      "tris": 65,
+      "bounds_min": [
+        -145.73,
+        -29.84,
+        -78.02
+      ],
+      "bounds_max": [
+        -109.9,
+        -10.5,
+        -44.61
+      ],
+      "prop": "distance",
+      "texture": "textures/greencarpet3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_distance_2.bin",
+      "verts": 156,
+      "tris": 52,
+      "bounds_min": [
+        -198.6,
+        -19.9,
+        -67.09
+      ],
+      "bounds_max": [
+        -161.93,
+        -0.01,
+        -48.51
+      ],
+      "prop": "distance",
+      "texture": "textures/seafan2.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_elkhorn_0.bin",
+      "verts": 1158,
+      "tris": 386,
+      "bounds_min": [
+        -8.18,
+        14.75,
+        -78.88
+      ],
+      "bounds_max": [
+        65.75,
+        51.43,
+        -32.56
+      ],
+      "prop": "elkhorn",
+      "texture": "textures/elkhorn.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_elkrock_0.bin",
+      "verts": 525,
+      "tris": 175,
+      "bounds_min": [
+        -0.39,
+        -32.8,
+        -57.03
+      ],
+      "bounds_max": [
+        42.94,
+        22.98,
+        -17.46
+      ],
+      "prop": "elkrock",
+      "texture": "textures/cave2.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_fingercoral_0.bin",
+      "verts": 6,
+      "tris": 2,
+      "bounds_min": [
+        42.84,
+        -22.49,
+        -51.31
+      ],
+      "bounds_max": [
+        51.74,
+        -19.49,
+        -48.84
+      ],
+      "prop": "fingercoral",
+      "texture": "textures/browncoral.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_fingercoral_1.bin",
+      "verts": 501,
+      "tris": 167,
+      "bounds_min": [
+        43.39,
+        -23.61,
+        -64.98
+      ],
+      "bounds_max": [
+        66.37,
+        -4.01,
+        -42.03
+      ],
+      "prop": "fingercoral",
+      "texture": "textures/elkhorn.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_fingercoralsurround_0.bin",
+      "verts": 93,
+      "tris": 31,
+      "bounds_min": [
+        41.8,
+        -30.25,
+        -69.08
+      ],
+      "bounds_max": [
+        83.97,
+        -7.55,
+        -45.45
+      ],
+      "prop": "fingercoralsurround",
+      "texture": "textures/browncoral.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_fingercoralsurround_1.bin",
+      "verts": 93,
+      "tris": 31,
+      "bounds_min": [
+        29.93,
+        -30.44,
+        -67.62
+      ],
+      "bounds_max": [
+        77.0,
+        -11.46,
+        -40.57
+      ],
+      "prop": "fingercoralsurround",
+      "texture": "textures/elkhorn.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_greencarpet3_0.bin",
+      "verts": 2016,
+      "tris": 672,
+      "bounds_min": [
+        -115.06,
+        -36.07,
+        -43.23
+      ],
+      "bounds_max": [
+        22.72,
+        -0.3,
+        -12.84
+      ],
+      "prop": "greencarpet3",
+      "texture": "textures/greencarpet3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_greencarpetrockt_0.bin",
+      "verts": 225,
+      "tris": 75,
+      "bounds_min": [
+        -102.02,
+        -8.37,
+        -66.72
+      ],
+      "bounds_max": [
+        -25.32,
+        14.8,
+        -40.28
+      ],
+      "prop": "greencarpetrockt",
+      "texture": "textures/greencarpet3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_greenleather_0.bin",
+      "verts": 132,
+      "tris": 44,
+      "bounds_min": [
+        38.23,
+        -26.05,
+        -57.45
+      ],
+      "bounds_max": [
+        74.34,
+        -14.08,
+        -43.2
+      ],
+      "prop": "greenleather",
+      "texture": "textures/barnacles3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_midmushroomsfront_0.bin",
+      "verts": 123,
+      "tris": 41,
+      "bounds_min": [
+        31.95,
+        -31.8,
+        -51.03
+      ],
+      "bounds_max": [
+        75.46,
+        -15.45,
+        -23.13
+      ],
+      "prop": "midmushroomsfront",
+      "texture": "textures/elkhorn.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_midmushroomsrear_0.bin",
+      "verts": 81,
+      "tris": 27,
+      "bounds_min": [
+        37.48,
+        -24.16,
+        -100.38
+      ],
+      "bounds_max": [
+        75.84,
+        -10.34,
+        -80.9
+      ],
+      "prop": "midmushroomsrear",
+      "texture": "textures/barnacles3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_barnacles_0.bin",
+      "verts": 1140,
+      "tris": 380,
+      "bounds_min": [
+        64.7,
+        -35.91,
+        -38.26
+      ],
+      "bounds_max": [
+        97.99,
+        -13.59,
+        -1.65
+      ],
+      "prop": "barnacles",
+      "texture": "textures/barnacles3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_featherduster_1.bin",
+      "verts": 102,
+      "tris": 34,
+      "bounds_min": [
+        95.74,
+        -2.96,
+        -38.85
+      ],
+      "bounds_max": [
+        108.23,
+        5.3,
+        -28.53
+      ],
+      "prop": "featherduster",
+      "texture": "textures/barnacles3.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_elephantear6_0.bin",
+      "verts": 948,
+      "tris": 316,
+      "bounds_min": [
+        80.54,
+        -5.78,
+        -76.64
+      ],
+      "bounds_max": [
+        138.78,
+        24.81,
+        -33.82
+      ],
+      "prop": "elephantear6",
+      "texture": "textures/elephantear5.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_rockright_0.bin",
+      "verts": 768,
+      "tris": 256,
+      "bounds_min": [
+        70.1,
+        -34.34,
+        -66.57
+      ],
+      "bounds_max": [
+        164.15,
+        -1.86,
+        -18.93
+      ],
+      "prop": "rockright",
+      "texture": "textures/browncoral.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_rockrightcap_0.bin",
+      "verts": 339,
+      "tris": 113,
+      "bounds_min": [
+        85.86,
+        -33.42,
+        -82.79
+      ],
+      "bounds_max": [
+        137.03,
+        11.17,
+        -22.17
+      ],
+      "prop": "rockrightcap",
+      "texture": "textures/browncoral.png",
+      "alpha_cutout": false
+    },
+    {
+      "file": "meshes/tank_touchmenot_0.bin",
+      "verts": 1371,
+      "tris": 457,
+      "bounds_min": [
+        120.05,
+        -34.26,
+        -41.16
+      ],
+      "bounds_max": [
+        164.04,
+        -4.96,
+        -13.12
+      ],
+      "prop": "touchmenot",
+      "texture": "textures/touchmenot.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_anemone_0.bin",
+      "verts": 285,
+      "tris": 95,
+      "bounds_min": [
+        158.76,
+        -33.65,
+        -37.6
+      ],
+      "bounds_max": [
+        194.81,
+        -4.6,
+        -14.4
+      ],
+      "prop": "anemone",
+      "texture": "textures/anemone.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_gorgonia_0.bin",
+      "verts": 801,
+      "tris": 267,
+      "bounds_min": [
+        138.74,
+        -1.63,
+        -86.94
+      ],
+      "bounds_max": [
+        169.36,
+        44.81,
+        -54.76
+      ],
+      "prop": "gorgonia",
+      "texture": "textures/anemone.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_jellyblob_0.bin",
+      "verts": 516,
+      "tris": 172,
+      "bounds_min": [
+        131.54,
+        -12.57,
+        -79.58
+      ],
+      "bounds_max": [
+        184.81,
+        16.34,
+        -40.09
+      ],
+      "prop": "jellyblob",
+      "texture": "textures/anemone.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_seafan2_0.bin",
+      "verts": 165,
+      "tris": 55,
+      "bounds_min": [
+        -127.79,
+        -32.48,
+        -82.97
+      ],
+      "bounds_max": [
+        -74.82,
+        33.64,
+        -55.44
+      ],
+      "prop": "seafan2",
+      "texture": "textures/seafan2.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_transluccoral_0.bin",
+      "verts": 747,
+      "tris": 249,
+      "bounds_min": [
+        -23.78,
+        -35.23,
+        -26.64
+      ],
+      "bounds_max": [
+        1.81,
+        -22.05,
+        -4.29
+      ],
+      "prop": "transluccoral",
+      "texture": "textures/corals.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_whitecoral_0.bin",
+      "verts": 1104,
+      "tris": 368,
+      "bounds_min": [
+        -70.02,
+        6.06,
+        -67.66
+      ],
+      "bounds_max": [
+        -28.79,
+        37.04,
+        -49.86
+      ],
+      "prop": "whitecoral",
+      "texture": "textures/corals.png",
+      "alpha_cutout": true
+    },
+    {
+      "file": "meshes/tank_clam1_1.bin",
+      "verts": 1251,
+      "tris": 417,
+      "bounds_min": [
+        38.95,
+        -35.91,
+        -17.8
+      ],
+      "bounds_max": [
+        53.99,
+        -23.13,
+        0.5
+      ],
+      "prop": "clam1",
+      "texture": "textures/clam7.png",
+      "alpha_cutout": false
+    }
+  ],
+  "starfish": {
+    "file": "meshes/prop_starfish.bin",
+    "verts": 1110,
+    "tris": 370,
+    "bounds_min": [
+      -13.63,
+      0.35,
+      -14.27
+    ],
+    "bounds_max": [
+      13.63,
+      6.81,
+      11.66
+    ],
+    "texture": "textures/starskin.png"
+  },
+  "fish": {
+    "percula_clownfish": {
+      "file": "meshes/fish_percula_clownfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -4.68,
+        -5.48,
+        -11.24
+      ],
+      "bounds_max": [
+        4.68,
+        5.86,
+        11.16
+      ],
+      "species": "percula_clownfish",
+      "texture": "textures/percula_.png"
+    },
+    "regal_tang": {
+      "file": "meshes/fish_regal_tang.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -5.5,
+        -8.59,
+        -17.38
+      ],
+      "bounds_max": [
+        5.5,
+        6.99,
+        17.33
+      ],
+      "species": "regal_tang",
+      "texture": "textures/regal_ta.png"
+    },
+    "yellow_tang": {
+      "file": "meshes/fish_yellow_tang.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -5.79,
+        -8.8,
+        -13.22
+      ],
+      "bounds_max": [
+        5.79,
+        8.52,
+        13.36
+      ],
+      "species": "yellow_tang",
+      "texture": "textures/yellow_t.png"
+    },
+    "emperor_angelfish": {
+      "file": "meshes/fish_emperor_angelfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -6.65,
+        -9.31,
+        -18.81
+      ],
+      "bounds_max": [
+        6.65,
+        11.0,
+        18.8
+      ],
+      "species": "emperor_angelfish",
+      "texture": "textures/emperor_.png"
+    },
+    "flame_angelfish": {
+      "file": "meshes/fish_flame_angelfish.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -4.11,
+        -6.02,
+        -11.67
+      ],
+      "bounds_max": [
+        4.11,
+        6.51,
+        11.82
+      ],
+      "species": "flame_angelfish",
+      "texture": "textures/flame_an.png"
+    },
+    "longfin_bannerfish": {
+      "file": "meshes/fish_longfin_bannerfish.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -6.68,
+        -14.36,
+        -13.16
+      ],
+      "bounds_max": [
+        6.68,
+        10.73,
+        12.77
+      ],
+      "species": "longfin_bannerfish",
+      "texture": "textures/wimplefi.png"
+    },
+    "copperband_butterflyfish": {
+      "file": "meshes/fish_copperband_butterflyfish.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -4.99,
+        -9.27,
+        -16.21
+      ],
+      "bounds_max": [
+        4.99,
+        10.23,
+        16.13
+      ],
+      "species": "copperband_butterflyfish",
+      "texture": "textures/copperba.png"
+    },
+    "clown_triggerfish": {
+      "file": "meshes/fish_clown_triggerfish.bin",
+      "verts": 1326,
+      "tris": 442,
+      "bounds_min": [
+        -6.55,
+        -7.97,
+        -17.59
+      ],
+      "bounds_max": [
+        6.54,
+        7.98,
+        17.06
+      ],
+      "species": "clown_triggerfish",
+      "texture": "textures/clown_tr.png"
+    },
+    "powder_blue_tang": {
+      "file": "meshes/fish_powder_blue_tang.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -4.95,
+        -9.4,
+        -17.42
+      ],
+      "bounds_max": [
+        4.95,
+        8.96,
+        13.11
+      ],
+      "species": "powder_blue_tang",
+      "texture": "textures/powder_b.png"
+    },
+    "queen_angelfish": {
+      "file": "meshes/fish_queen_angelfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -4.12,
+        -8.01,
+        -13.78
+      ],
+      "bounds_max": [
+        4.12,
+        7.51,
+        13.94
+      ],
+      "species": "queen_angelfish",
+      "texture": "textures/queen_an.png"
+    },
+    "royal_gramma": {
+      "file": "meshes/fish_royal_gramma.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -3.46,
+        -3.96,
+        -12.89
+      ],
+      "bounds_max": [
+        3.46,
+        5.26,
+        10.09
+      ],
+      "species": "royal_gramma",
+      "texture": "textures/royal_gr.png"
+    },
+    "blue_damselfish": {
+      "file": "meshes/fish_blue_damselfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -3.88,
+        -4.62,
+        -11.53
+      ],
+      "bounds_max": [
+        3.88,
+        5.16,
+        12.1
+      ],
+      "species": "blue_damselfish",
+      "texture": "textures/blue_dam.png"
+    },
+    "picasso_triggerfish": {
+      "file": "meshes/fish_picasso_triggerfish.bin",
+      "verts": 1326,
+      "tris": 442,
+      "bounds_min": [
+        -6.55,
+        -8.37,
+        -16.79
+      ],
+      "bounds_max": [
+        6.54,
+        8.46,
+        16.53
+      ],
+      "species": "picasso_triggerfish",
+      "texture": "textures/picasso_.png"
+    },
+    "achilles_tang": {
+      "file": "meshes/fish_achilles_tang.bin",
+      "verts": 1365,
+      "tris": 455,
+      "bounds_min": [
+        -6.68,
+        -9.44,
+        -21.33
+      ],
+      "bounds_max": [
+        6.68,
+        8.02,
+        13.79
+      ],
+      "species": "achilles_tang",
+      "texture": "textures/achill_t.png"
+    },
+    "purple_tang": {
+      "file": "meshes/fish_purple_tang.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -5.55,
+        -8.63,
+        -13.27
+      ],
+      "bounds_max": [
+        5.55,
+        7.18,
+        11.95
+      ],
+      "species": "purple_tang",
+      "texture": "textures/purple_t.png"
+    },
+    "french_angelfish": {
+      "file": "meshes/fish_french_angelfish.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -5.12,
+        -10.39,
+        -13.21
+      ],
+      "bounds_max": [
+        5.23,
+        7.74,
+        12.95
+      ],
+      "species": "french_angelfish",
+      "texture": "textures/french_a.png"
+    },
+    "regal_angelfish": {
+      "file": "meshes/fish_regal_angelfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -4.41,
+        -8.05,
+        -15.02
+      ],
+      "bounds_max": [
+        4.41,
+        7.98,
+        14.88
+      ],
+      "species": "regal_angelfish",
+      "texture": "textures/regal_an.png"
+    },
+    "blue_ring_angelfish": {
+      "file": "meshes/fish_blue_ring_angelfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -5.89,
+        -9.31,
+        -14.78
+      ],
+      "bounds_max": [
+        5.89,
+        8.2,
+        15.04
+      ],
+      "species": "blue_ring_angelfish",
+      "texture": "textures/bluering.png"
+    },
+    "threadfin_butterflyfish": {
+      "file": "meshes/fish_threadfin_butterflyfish.bin",
+      "verts": 1362,
+      "tris": 454,
+      "bounds_min": [
+        -5.79,
+        -8.67,
+        -15.39
+      ],
+      "bounds_max": [
+        5.79,
+        9.43,
+        14.96
+      ],
+      "species": "threadfin_butterflyfish",
+      "texture": "textures/threadfn.png"
+    },
+    "three_stripe_damselfish": {
+      "file": "meshes/fish_three_stripe_damselfish.bin",
+      "verts": 1386,
+      "tris": 462,
+      "bounds_min": [
+        -3.96,
+        -6.31,
+        -11.29
+      ],
+      "bounds_max": [
+        3.96,
+        6.05,
+        11.26
+      ],
+      "species": "three_stripe_damselfish",
+      "texture": "textures/three_st.png"
+    }
+  }
+}

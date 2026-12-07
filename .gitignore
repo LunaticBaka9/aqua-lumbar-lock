@@ -9,6 +9,3 @@ build/
 dist/
 *.spec
 AquaLumbarLock.exe
-
-# Extracted proprietary MA3 assets (local only, never commit)
-assets/extracted/
