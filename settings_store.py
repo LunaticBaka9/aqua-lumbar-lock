@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VALID_BACKGROUND_MODES = ("auto", "video", "3d", "2d")
+VALID_BACKGROUND_MODES = ("video", "3d")
 
 
 @dataclass
@@ -17,7 +17,7 @@ class AppSettings:
     break_seconds: int = 5 * 60
     warn_seconds: int = 60
     show_countdown: bool = False
-    background_mode: str = "auto"
+    background_mode: str = "video"
 
     def clamp(self) -> AppSettings:
         self.focus_seconds = max(5, min(24 * 3600, int(self.focus_seconds)))
@@ -25,7 +25,7 @@ class AppSettings:
         self.warn_seconds = max(5, min(300, int(self.warn_seconds)))
         self.show_countdown = bool(self.show_countdown)
         if self.background_mode not in VALID_BACKGROUND_MODES:
-            self.background_mode = "auto"
+            self.background_mode = "video"
         return self
 
 
@@ -48,7 +48,7 @@ def load_settings() -> AppSettings:
                 break_seconds=int(raw.get("break_seconds", 5 * 60)),
                 warn_seconds=int(raw.get("warn_seconds", 60)),
                 show_countdown=bool(raw.get("show_countdown", False)),
-                background_mode=str(raw.get("background_mode", "auto")),
+                background_mode=str(raw.get("background_mode", "video")),
             ).clamp()
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass

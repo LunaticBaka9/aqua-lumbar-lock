@@ -10,7 +10,6 @@ FocusScope {
 
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool use3DLayer: controller.resolvedBackgroundMode === "3d" && !view3DFailed
-    readonly property bool use2DLayer: !useVideoLayer && (!use3DLayer || aquarium3DLoader.status !== Loader.Ready)
 
     focus: true
 
@@ -30,6 +29,17 @@ FocusScope {
         }
     }
 
+    // Deep-ocean backdrop (prevents black flash while async 3D or video initializes)
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.00; color: "#083A6E" }
+            GradientStop { position: 0.28; color: "#042754" }
+            GradientStop { position: 0.68; color: "#02183A" }
+            GradientStop { position: 1.00; color: "#010D22" }
+        }
+    }
+
     // Video layer when aquarium.mp4 is active and valid (QVideoSink -> QQuickPaintedItem)
     AquariumVideoPlayer {
         id: videoPlayer
@@ -43,7 +53,7 @@ FocusScope {
         }
     }
 
-    // Lazy-loaded Qt Quick 3D real-time aquarium layer (auto-falls back to 2D on error)
+    // Lazy-loaded Qt Quick 3D real-time aquarium layer
     Loader {
         id: aquarium3DLoader
         anchors.fill: parent
@@ -68,13 +78,6 @@ FocusScope {
         }
     }
 
-    // Pure-code WinXP 2D Aquarium fallback (also covers async 3D loading so zero black flash)
-    AquariumCanvas {
-        id: aquariumCanvas
-        anchors.fill: parent
-        visible: keyGuard.use2DLayer
-    }
-
     // Click-anywhere exit layer in Instant Lock Mode
     MouseArea {
         anchors.fill: parent
@@ -87,10 +90,10 @@ FocusScope {
         }
     }
 
-    // Retro LCD clock plaque overlay when playing aquarium.mp4 or 3D aquarium
+    // Retro LCD clock plaque overlay
     XpClockPlaque {
         id: videoClockPlaque
-        visible: keyGuard.useVideoLayer || (keyGuard.use3DLayer && aquarium3DLoader.status === Loader.Ready)
+        visible: true
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 42
@@ -582,8 +585,8 @@ FocusScope {
                     text: keyGuard.useVideoLayer
                         ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
                         : (keyGuard.use3DLayer && aquarium3DLoader.status === Loader.Ready
-                            ? "画布: Qt Quick 3D 实时水族馆 · 焦散光柱"
-                            : "画布: 内置 XP 2D 动态水族馆 (可放入 aquarium.mp4)")
+                            ? "画布: Qt Quick 3D 实时水族馆 · 焦散与气泵气泡柱"
+                            : "画布: 深海护眼背景 · 实时时钟已叠加")
                     color: "#4B473D"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 11

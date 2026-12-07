@@ -35,8 +35,6 @@ if (
 ):
     os.environ.setdefault("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell")
 
-from aquarium_canvas import WEEKDAYS_ZH, AquariumCanvas
-from control_panel import ControlPanelWindow
 from PySide6.QtCore import (
     Property,
     QObject,
@@ -52,6 +50,8 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, qmlRegisterType
 from PySide6.QtQuick import QSGRendererInterface
 from PySide6.QtWidgets import QApplication
+
+from control_panel import ControlPanelWindow
 from settings_store import (
     VALID_BACKGROUND_MODES,
     AppSettings,
@@ -81,6 +81,7 @@ SNOOZE_SECONDS = 5 * 60
 EXIT_CODE_NORMAL_COMPLETE = 0
 EXIT_CODE_EARLY_EXIT = 2
 EXIT_CODE_SNOOZED = 3
+WEEKDAYS_ZH = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
 def format_mmss(total_seconds: int) -> str:
@@ -105,7 +106,7 @@ class PomodoroController(QObject):
         warn_seconds: int = 60,
         *,
         show_countdown: bool = False,
-        background_mode: str = "auto",
+        background_mode: str = "video",
         quick3d_available: bool = False,
         use_subprocess_worker: bool = False,
         worker_mode: bool = False,
@@ -134,7 +135,7 @@ class PomodoroController(QObject):
         self._instant_mode = False
         self._show_countdown = bool(show_countdown)
         self._background_mode = (
-            background_mode if background_mode in VALID_BACKGROUND_MODES else "auto"
+            background_mode if background_mode in VALID_BACKGROUND_MODES else "video"
         )
         self._quick3d_available = bool(quick3d_available)
         self._quick3d_failed = False
@@ -264,18 +265,13 @@ class PomodoroController(QObject):
     def resolvedBackgroundMode(self) -> str:
         video_ready = self._use_video and not self._video_failed
         q3d_ready = self._quick3d_available and not self._quick3d_failed
-        if self._background_mode == "2d":
-            return "2d"
         if self._background_mode == "3d":
-            return "3d" if q3d_ready else "2d"
-        if self._background_mode == "video":
-            if video_ready:
-                return "video"
-            return "3d" if q3d_ready else "2d"
-        # "auto": preserve existing video-first priority, then 3D, then 2D
+            if q3d_ready:
+                return "3d"
+            return "video" if video_ready else "none"
         if video_ready:
             return "video"
-        return "3d" if q3d_ready else "2d"
+        return "3d" if q3d_ready else "none"
 
     @Property(str, notify=videoStateChanged)
     def videoUrl(self) -> str:
@@ -470,7 +466,7 @@ class PomodoroController(QObject):
             error_string,
             "Qt Quick 3D"
             if (self._quick3d_available and not self._quick3d_failed)
-            else "built-in 2D aquarium canvas",
+            else "deep-ocean backdrop",
         )
         self._video_failed = True
         self._use_video = False
@@ -480,8 +476,11 @@ class PomodoroController(QObject):
     @Slot(str)
     def report3DError(self, error_string: str) -> None:
         logger.warning(
-            "Qt Quick 3D aquarium unavailable (%s); falling back to built-in 2D aquarium canvas.",
+            "Qt Quick 3D aquarium unavailable (%s); falling back to %s.",
             error_string,
+            "aquarium.mp4"
+            if (self._use_video and not self._video_failed)
+            else "deep-ocean backdrop",
         )
         self._quick3d_failed = True
         self.videoStateChanged.emit()
@@ -855,7 +854,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--background-mode",
         choices=VALID_BACKGROUND_MODES,
         default=None,
-        help="背景渲染模式: auto / video / 3d / 2d",
+        help="背景渲染模式: video / 3d",
     )
     parser.add_argument(
         "--check",
@@ -904,7 +903,6 @@ def main() -> int:
             sys.exit(0)
         app.aboutToQuit.connect(instance_guard.release)
 
-    qmlRegisterType(AquariumCanvas, "AquaLumbar", 1, 0, "AquariumCanvas")
     qmlRegisterType(AquariumVideoPlayer, "AquaLumbar", 1, 0, "AquariumVideoPlayer")
 
     quick3d_ready = supports_quick3d()

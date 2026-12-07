@@ -10,7 +10,7 @@
 - **XP 复古主控制面板**（[`control_panel.py`](control_panel.py)）：采用 `#ECE9D8` 经典窗口底色、XP Luna 光泽蓝标题栏、凹槽 LCD 状态框与立体 3D 按钮。
 - **锁屏右侧拟物立体强化**（[`qml/PrimaryLockContent.qml`](qml/PrimaryLockContent.qml) & [`qml/SecondaryLockContent.qml`](qml/SecondaryLockContent.qml)）：使用高光顶边/左边与深色内阴影形成凹凸立体边框、多段光泽 Luna 标题条、凹槽分段进度条与立体护腰动作卡片。
 - **主副屏双屏分工**：
-  - **主屏**：优先静音循环播放 [`aquarium.mp4`](aquarium.mp4) 并叠加 [`qml/XpClockPlaque.qml`](qml/XpClockPlaque.qml) 实时电子时钟；若未放置视频或解码异常，自动无缝切换为 [`aquarium_canvas.py`](aquarium_canvas.py) 纯代码绘制的 Windows XP 经典动态水族馆（水底光柱、珊瑚礁、海草、气泡、热带鱼群及中央石碑实时时钟）。
+  - **主屏**：支持 **实景视频模式**（静音循环播放 [`aquarium.mp4`](aquarium.mp4)）与 **实时 3D 水族馆模式**（基于 Qt Quick 3D 的珊瑚礁、正弦摆尾热带鱼群、动态焦散与 240 颗实例化气泵气泡柱），底部统一叠加 [`qml/XpClockPlaque.qml`](qml/XpClockPlaque.qml) 实时电子时钟。
   - **副屏**：复古 `#003399` 深蓝背景搭配左侧同步倒计时窗体与右侧 XP 拟物三步护腰拉伸指南（起身离座、双手叉腰后仰 10 秒、远眺放松眼颈）。
 
 ### 2. 护腰“无感不催命”工作流
@@ -38,17 +38,16 @@ aqua-lumbar-lock/
 ├── platform_compat.py                   # Wayland/X11/LayerShell 环境探测与资源路径解析
 ├── settings_store.py                    # 用户配置持久化 (~/.config/aqua-lumbar-lock/settings.json)
 ├── control_panel.py                     # Windows XP 经典复古控制面板 (QWidget)
-├── aquarium_3d.py                       # MA3 提取网格加载器、资产目录与程序化兜底网格 (QQuick3DGeometry)
+├── aquarium_3d.py                       # MA3 提取网格加载器、资产目录与 240 颗气泡柱数据 (QQuick3DGeometry)
 ├── tools/
 │   └── extract_ma3_assets.py            # 从本地原版 MA3 安装包/.scr 提取网格与贴图至 assets/extracted/
-├── aquarium_canvas.py                   # 纯代码 XP 2D 动态水族馆与石碑实时时钟 (QQuickPaintedItem)
 ├── video_player.py                      # 基于 QMediaPlayer + QVideoSink 的视频帧渲染器
 ├── tray_icon.py                         # 系统托盘图标与右键菜单管理
 ├── sound_notify.py                      # 跨平台休息结束提示音模块 (pw-play/paplay/winsound)
 ├── single_instance.py                   # 单实例防多开与唤醒后台控制面板
 ├── qml/                                 # LayerShell 与通用全屏共用 QML 视图
-│   ├── PrimaryLockContent.qml           # 主屏共享内容（视频/3D 懒加载插槽/2D 兜底 + 时钟 + 右侧 XP HUD）
-│   ├── Aquarium3DView.qml               # Qt Quick 3D 实时水族馆场景（摆尾鱼群、焦散、气泡、光柱）
+│   ├── PrimaryLockContent.qml           # 主屏共享内容（实景视频 / Qt Quick 3D 水族馆 + 时钟 + 右侧 XP HUD）
+│   ├── Aquarium3DView.qml               # Qt Quick 3D 实时水族馆场景（原版珊瑚礁、摆尾鱼群、焦散、240 气泡柱）
 │   ├── shaders/                         # 鱼体摆尾/水底焦散着色器与预编译跨平台 .qsb 着色器
 │   ├── PrimaryLockWindow.qml            # 主屏 LayerShell Overlay 窗口封装
 │   ├── PrimaryLockGenericWindow.qml     # 主屏 X11 / Windows / 通用 Wayland 全屏窗口封装
@@ -129,7 +128,7 @@ sh ./aqua-lumbar-lock.sh --lock-now --test
 | `--break-seconds N` | 临时指定本次锁屏时长（秒） |
 | `--minimized` | 启动时隐藏主控制面板，仅驻留系统托盘 |
 | `--no-tray` | 禁用系统托盘图标 |
-| `--background-mode` | 背景渲染模式：`auto`（默认，优先视频其次 3D/2D）/ `video` / `3d` / `2d` |
+| `--background-mode` | 背景渲染模式：`video`（默认，实景视频 `aquarium.mp4`）/ `3d`（实时 Qt Quick 3D 水族馆） |
 | `--check` | 执行非阻塞初始化与 QML 校验后立即退出 |
 | `--lock-worker` | 内部锁屏子进程模式（由主控进程自动调用） |
 
@@ -145,7 +144,7 @@ sh ./aqua-lumbar-lock.sh --lock-now --test
   sh ./aqua-lumbar-lock.sh --instant-lock --background-mode 3d
   ```
 
-- **背景视频**：将循环 MP4 视频命名为 `aquarium.mp4` 放置于项目根目录即可自动生效；程序内置禁用 GPU DMABUF 探测的软解帧渲染管线（`video_player.py`），避免混合显卡 Wayland 环境首帧卡死。若删除或更换失败，会自动回退至内置 3D / 2D 水族馆动画。
+- **背景视频**：将循环 MP4 视频命名为 `aquarium.mp4` 放置于项目根目录即可在 `video` 模式下生效；程序内置禁用 GPU DMABUF 探测的软解帧渲染管线（`video_player.py`），避免混合显卡 Wayland 环境首帧卡死。若视频缺失或播放异常，将自动切换至 3D 水族馆（或深海背景兜底）。
 - **提示音**：可在同级目录放置 `chime.wav`、`chime.ogg`、`chime.oga` 或 `chime.mp3` 替换默认的系统完成提示音。
 
 <details>

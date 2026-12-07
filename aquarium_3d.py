@@ -720,43 +720,6 @@ class CoralReefGeometry(QQuick3DGeometry):
         _upload_mesh(self, verts, indices)
 
 
-class BubbleGeometry(QQuick3DGeometry):
-    """Low-poly smooth 3D sphere mesh for instanced rising bubbles."""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._build()
-
-    def _build(self) -> None:
-        verts: list[tuple[float, float, float, float, float, float, float, float]] = []
-        indices: list[int] = []
-        lats = 10
-        lons = 12
-        for i in range(lats + 1):
-            v = i / lats
-            phi = v * math.pi
-            sp = math.sin(phi)
-            cp = math.cos(phi)
-            for j in range(lons + 1):
-                u = j / lons
-                theta = u * math.tau
-                x = sp * math.cos(theta)
-                y = cp
-                z = sp * math.sin(theta)
-                verts.append((x, y, z, x, y, z, u, v))
-
-        ring = lons + 1
-        for i in range(lats):
-            for j in range(lons):
-                a = i * ring + j
-                b = (i + 1) * ring + j
-                c = b + 1
-                d = a + 1
-                indices.extend([a, c, b, a, d, c])
-
-        _upload_mesh(self, verts, indices)
-
-
 class BubbleQuadGeometry(QQuick3DGeometry):
     """Unit camera-facing billboard quad for instanced aerator bubble plume."""
 
@@ -903,7 +866,6 @@ def register_quick3d_types() -> None:
     qmlRegisterType(FishGeometry, "AquaLumbar3D", 1, 0, "FishGeometry")
     qmlRegisterType(SeabedGeometry, "AquaLumbar3D", 1, 0, "SeabedGeometry")
     qmlRegisterType(CoralReefGeometry, "AquaLumbar3D", 1, 0, "CoralReefGeometry")
-    qmlRegisterType(BubbleGeometry, "AquaLumbar3D", 1, 0, "BubbleGeometry")
     qmlRegisterType(BubbleQuadGeometry, "AquaLumbar3D", 1, 0, "BubbleQuadGeometry")
     qmlRegisterType(BubbleTextureData, "AquaLumbar3D", 1, 0, "BubbleTextureData")
     qmlRegisterType(BubblePlumeCatalog, "AquaLumbar3D", 1, 0, "BubblePlumeCatalog")

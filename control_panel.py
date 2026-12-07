@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from platform_compat import describe_environment
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -20,6 +19,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from platform_compat import describe_environment
 from tray_icon import create_aquarium_tray_icon
 
 XP_QSS = """
@@ -145,7 +146,7 @@ class ControlPanelWindow(QWidget):
         focus_seconds: int,
         break_seconds: int,
         show_countdown: bool = False,
-        background_mode: str = "auto",
+        background_mode: str = "video",
         quick3d_available: bool = False,
         parent=None,
     ) -> None:
@@ -315,15 +316,13 @@ class ControlPanelWindow(QWidget):
 
         cfg_grid.addWidget(QLabel("背景渲染模式:"), 3, 0)
         self.bg_mode_combo = QComboBox()
-        self.bg_mode_combo.addItem("自动 (优先视频，否则 3D/2D)", "auto")
         self.bg_mode_combo.addItem("实景视频 (aquarium.mp4)", "video")
         label_3d = (
             "实时 3D 水族馆 (Qt Quick 3D)"
             if quick3d_available
-            else "实时 3D 水族馆 (当前环境不可用，将自动回退 2D)"
+            else "实时 3D 水族馆 (当前环境不可用)"
         )
         self.bg_mode_combo.addItem(label_3d, "3d")
-        self.bg_mode_combo.addItem("经典 2D 水族馆画布", "2d")
         idx = self.bg_mode_combo.findData(background_mode)
         self.bg_mode_combo.setCurrentIndex(max(idx, 0))
         self.bg_mode_combo.currentIndexChanged.connect(self._on_bg_mode_changed)
@@ -462,9 +461,9 @@ class ControlPanelWindow(QWidget):
         if resolved_background == "video":
             bg_desc = "背景源: aquarium.mp4 实景视频 + 实时 LCD 时钟"
         elif resolved_background == "3d":
-            bg_desc = "背景源: 实时 3D 水族馆 (Qt Quick 3D + 焦散光柱)"
+            bg_desc = "背景源: 实时 3D 水族馆 (Qt Quick 3D + 焦散气泡柱)"
         else:
-            bg_desc = "背景源: 内置 Windows XP 经典 2D 水族馆画布"
+            bg_desc = "背景源: 深海护眼背景 (未检测到可用视频或 3D)"
         self.video_label.setText(bg_desc)
         self.progress_bar.setValue(max(0, min(1000, round(progress * 1000))))
         self.pause_btn.setText("继续计时" if paused else "暂停计时")
