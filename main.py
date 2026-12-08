@@ -52,6 +52,7 @@ from PySide6.QtQuick import QSGRendererInterface
 from PySide6.QtWidgets import QApplication
 
 from control_panel import ControlPanelWindow
+from kde_lock_bridge import KdeScreenSaverBridge
 from settings_store import (
     VALID_BACKGROUND_MODES,
     AppSettings,
@@ -110,6 +111,7 @@ class PomodoroController(QObject):
         multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         aquarium_world: object | None = None,
+        screensaver_bridge: KdeScreenSaverBridge | None = None,
         use_subprocess_worker: bool = False,
         worker_mode: bool = False,
         parent: QObject | None = None,
@@ -142,6 +144,12 @@ class PomodoroController(QObject):
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._aquarium_world = aquarium_world
+        self._screensaver_bridge = screensaver_bridge
+        self._system_locked = (
+            bool(screensaver_bridge.system_locked)
+            if screensaver_bridge is not None
+            else False
+        )
         self._quick3d_failed = False
         self._video_failed = False
         self._warning_dismissed = False
@@ -201,6 +209,9 @@ class PomodoroController(QObject):
         self._escape_decay_timer.setInterval(250)
         self._escape_decay_timer.timeout.connect(self._check_escape_decay)
 
+        if self._screensaver_bridge is not None:
+            self._screensaver_bridge.activeChanged.connect(self._on_system_lock_changed)
+
     def _load_component(self, path: Path) -> QQmlComponent:
         comp = QQmlComponent(self.engine, QUrl.fromLocalFile(str(path)))
         if comp.isError():
@@ -227,10 +238,15 @@ class PomodoroController(QObject):
         return self._show_countdown
 
     @Property(bool, notify=stateChanged)
+    def systemLocked(self) -> bool:
+        return self._system_locked
+
+    @Property(bool, notify=stateChanged)
     def warningVisible(self) -> bool:
         return (
             not self._locked
             and not self._paused
+            and not self._system_locked
             and not self.worker_mode
             and not self._warning_dismissed
             and 0 < self._remaining_seconds <= self.warn_threshold
@@ -298,6 +314,8 @@ class PomodoroController(QObject):
         if self._locked:
             mode = "立马锁屏中" if self._instant_mode else "护腰休息锁定中"
             return f"{mode} — 剩余 {format_mmss(self._remaining_seconds)}"
+        if self._system_locked:
+            return "系统已锁屏 — 护腰计时已自动暂停"
         if self._paused:
             if self._show_countdown:
                 return f"已暂停 — 剩余 {format_mmss(self._remaining_seconds)}"
@@ -537,8 +555,30 @@ class PomodoroController(QObject):
             self.escapeClicksChanged.emit()
             self._escape_decay_timer.stop()
 
+    @Slot(bool)
+    def _on_system_lock_changed(self, active: bool) -> None:
+        state = bool(active)
+        if state == self._system_locked:
+            return
+        self._system_locked = state
+        self._sync_balloon()
+        self.stateChanged.emit()
+        self._update_ui()
+        if not self._locked:
+            if state:
+                logger.info(
+                    "System KDE lock screen active; focus countdown auto-paused at %ds.",
+                    self._remaining_seconds,
+                )
+            else:
+                logger.info(
+                    "System KDE lock screen unlocked; focus countdown %s at %ds.",
+                    "remains manually paused" if self._paused else "resumed",
+                    self._remaining_seconds,
+                )
+
     def _on_second_tick(self) -> None:
-        if self._paused and not self._locked:
+        if (self._paused or self._system_locked) and not self._locked:
             return
 
         if self._locked and self._instant_mode:
@@ -599,6 +639,14 @@ class PomodoroController(QObject):
 
         if self._balloon_window is not None and self._balloon_window.isVisible():
             self._balloon_window.hide()
+
+        if self._screensaver_bridge is not None:
+            reason = (
+                "水族馆锁屏展示中，暂缓系统屏保"
+                if instant
+                else "护腰强制休息锁屏中，暂缓系统屏保"
+            )
+            self._screensaver_bridge.inhibit("Aqua Lumbar Lock", reason)
 
         self._video_failed = False
         self._quick3d_failed = False
@@ -774,6 +822,8 @@ class PomodoroController(QObject):
         self.escapeClicksChanged.emit()
         self.stateChanged.emit()
         self._destroy_lock_windows()
+        if self._screensaver_bridge is not None:
+            self._screensaver_bridge.uninhibit()
         self._update_ui()
 
         if self.worker_mode:
@@ -812,6 +862,7 @@ class PomodoroController(QObject):
             self.control_panel.update_state(
                 locked=self._locked,
                 paused=self._paused,
+                system_locked=self._system_locked,
                 instant_mode=self._instant_mode,
                 show_countdown=self._show_countdown,
                 warning_active=0 < self._remaining_seconds <= self.warn_threshold,
@@ -844,6 +895,8 @@ class PomodoroController(QObject):
                 pass
             self._balloon_window = None
         self._destroy_lock_windows()
+        if self._screensaver_bridge is not None:
+            self._screensaver_bridge.shutdown()
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -984,6 +1037,9 @@ def main() -> int:
     )
 
     direct_lock = args.lock_worker or args.lock_now or args.instant_lock or args.check
+    screensaver_bridge = KdeScreenSaverBridge(
+        parent=app, enabled=not args.lock_worker and not args.check
+    )
     engine = QQmlApplicationEngine(app)
     controller = PomodoroController(
         engine=engine,
@@ -995,6 +1051,7 @@ def main() -> int:
         multi_monitor_aquarium=multi_monitor_aquarium,
         quick3d_available=quick3d_ready,
         aquarium_world=aquarium_world,
+        screensaver_bridge=screensaver_bridge,
         use_subprocess_worker=not direct_lock,
         worker_mode=args.lock_worker,
         parent=app,

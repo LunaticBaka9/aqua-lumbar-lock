@@ -429,6 +429,7 @@ class ControlPanelWindow(QWidget):
         *,
         locked: bool,
         paused: bool,
+        system_locked: bool = False,
         instant_mode: bool,
         show_countdown: bool,
         warning_active: bool,
@@ -462,6 +463,9 @@ class ControlPanelWindow(QWidget):
                 else "状态: 强制护腰锁屏休息中"
             )
             self.countdown_label.setText(time_text)
+        elif system_locked:
+            self.phase_label.setText("状态: 系统已锁屏 · 护腰计时已自动暂停")
+            self.countdown_label.setText(time_text if show_countdown else "系统锁屏")
         elif paused:
             self.phase_label.setText("状态: 护腰定时已暂停")
             self.countdown_label.setText(time_text if show_countdown else "已暂停")

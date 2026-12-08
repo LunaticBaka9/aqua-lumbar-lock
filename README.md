@@ -35,6 +35,7 @@
 由 [`platform_compat.py`](platform_compat.py) 在运行时自动探测环境并匹配最佳策略：
 
 - **KDE Plasma 6 / Sway / Hyprland（Wayland + `layer-shell-qt`）**：主控制面板以标准 `xdg-shell` 桌面窗口运行（可自由拖动与最小化）；锁屏时自动拉起子进程挂载 `wlr-layer-shell` `Overlay` 层级并启用 `KeyboardInteractivityExclusive`，拦截 `Esc`、`Alt+Tab`、`Meta`、`Alt+F4` 等切换操作。
+- **KDE Plasma 6 锁屏双向联动（D-Bus）**：[`kde_lock_bridge.py`](kde_lock_bridge.py) 监听 `org.freedesktop.ScreenSaver`（兼容 `org.kde.screensaver`）的 `ActiveChanged` 信号与初始 `GetActive` 状态——系统锁屏激活时自动暂停护腰倒计时并隐藏预警气球，系统解锁后自动恢复（不覆盖手动暂停）；番茄钟锁屏激活期间自动调用 `Inhibit` 抑制系统锁屏，退出/解锁/程序关闭时及时调用 `UnInhibit` 释放抑制，非 Linux 或无 D-Bus 环境优雅降级为 no-op。
 - **X11（XFCE / MATE / Cinnamon / i3）与 GNOME Wayland**：自动使用不依赖 `org.kde.layershell` 的通用全屏置顶模板（`*GenericWindow.qml`），并在 X11 下启用键盘抓取。
 - **提示音与无托盘降级**：[`sound_notify.py`](sound_notify.py) 按 `pw-play` -> `paplay` -> `aplay` -> `QApplication.beep()` 依次降级；无系统托盘环境时主控制面板自动接管窗口关闭逻辑。
 
@@ -46,6 +47,7 @@
 aqua-lumbar-lock/
 ├── main.py                              # 程序入口、状态机、CLI 参数与锁屏子进程调度
 ├── platform_compat.py                   # Wayland/X11/LayerShell 环境探测与资源路径解析
+├── kde_lock_bridge.py                   # KDE Plasma 6 / ScreenSaver D-Bus 双向联动（监听锁屏 + 抑制锁屏）
 ├── settings_store.py                    # 用户配置持久化 (~/.config/aqua-lumbar-lock/settings.json)
 ├── control_panel.py                     # Windows XP 经典复古控制面板 (QWidget)
 ├── aquarium_3d.py                       # MA3 提取网格加载器、资产目录与 240 颗气泡柱数据 (QQuick3DGeometry)
