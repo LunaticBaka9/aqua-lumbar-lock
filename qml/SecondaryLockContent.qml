@@ -1,7 +1,17 @@
 import QtQuick
+import AquaLumbar 1.0
 
 FocusScope {
     id: keyGuard
+    required property var hostWindow
+
+    property bool videoFailed: false
+    property bool view3DFailed: false
+
+    readonly property bool useAquariumMode: controller.multiMonitorAquarium
+    readonly property bool useVideoLayer: useAquariumMode && controller.resolvedBackgroundMode === "video" && !videoFailed
+    readonly property bool use3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "3d" && !view3DFailed
+
     focus: true
 
     Keys.onPressed: function(event) {
@@ -11,9 +21,73 @@ FocusScope {
         event.accepted = true
     }
 
-    // Classic Windows XP deep-blue gradient backdrop
+    function stopMedia() {
+        if (typeof videoPlayer !== "undefined" && videoPlayer !== null) {
+            videoPlayer.stop()
+        }
+        if (typeof aquarium3DLoader !== "undefined" && aquarium3DLoader !== null) {
+            aquarium3DLoader.source = ""
+        }
+    }
+
+    // Pure full-screen aquarium layer on secondary displays (no duplicated XP HUD cards)
+    Item {
+        id: aquariumLayer
+        anchors.fill: parent
+        visible: keyGuard.useAquariumMode
+
+        // Deep-ocean backdrop (prevents black flash while async 3D or video initializes)
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.00; color: "#083A6E" }
+                GradientStop { position: 0.28; color: "#042754" }
+                GradientStop { position: 0.68; color: "#02183A" }
+                GradientStop { position: 1.00; color: "#010D22" }
+            }
+        }
+
+        AquariumVideoPlayer {
+            id: videoPlayer
+            anchors.fill: parent
+            visible: keyGuard.useVideoLayer
+            source: (controller.locked && keyGuard.useVideoLayer) ? controller.videoUrl : ""
+            active: keyGuard.hostWindow.visible && controller.locked && keyGuard.useVideoLayer
+            onVideoError: function(errorString) {
+                keyGuard.videoFailed = true
+                controller.reportVideoError(errorString)
+            }
+        }
+
+        Loader {
+            id: aquarium3DLoader
+            anchors.fill: parent
+            asynchronous: true
+            active: controller.locked && keyGuard.use3DLayer
+            visible: active && status === Loader.Ready
+            source: active ? "Aquarium3DView.qml" : ""
+            onStatusChanged: {
+                if (status === Loader.Error) {
+                    keyGuard.view3DFailed = true
+                    controller.report3DError("Failed to load Aquarium3DView.qml on secondary screen")
+                }
+            }
+        }
+
+        Connections {
+            target: aquarium3DLoader.item
+            ignoreUnknownSignals: true
+            function onRenderError(errorString) {
+                keyGuard.view3DFailed = true
+                controller.report3DError(errorString)
+            }
+        }
+    }
+
+    // Classic Windows XP deep-blue gradient backdrop (only when multi-monitor aquarium is off)
     Rectangle {
         anchors.fill: parent
+        visible: !keyGuard.useAquariumMode
         gradient: Gradient {
             GradientStop { position: 0.0; color: "#002A7A" }
             GradientStop { position: 0.16; color: "#003399" }
@@ -33,6 +107,12 @@ FocusScope {
             }
         }
     }
+
+    // Classic XP Stretching Guide overlay (shown on secondary screen only when aquarium mode is off)
+    Item {
+        id: classicGuideLayer
+        anchors.fill: parent
+        visible: !keyGuard.useAquariumMode
 
     // Top classic XP Setup header stripe
     Rectangle {
@@ -709,5 +789,6 @@ FocusScope {
             font.family: "Consolas, monospace"
             font.pixelSize: 13
         }
+    }
     }
 }

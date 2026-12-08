@@ -18,6 +18,7 @@ class AppSettings:
     warn_seconds: int = 60
     show_countdown: bool = False
     background_mode: str = "video"
+    multi_monitor_aquarium: bool = True
 
     def clamp(self) -> AppSettings:
         self.focus_seconds = max(5, min(24 * 3600, int(self.focus_seconds)))
@@ -26,6 +27,7 @@ class AppSettings:
         self.show_countdown = bool(self.show_countdown)
         if self.background_mode not in VALID_BACKGROUND_MODES:
             self.background_mode = "video"
+        self.multi_monitor_aquarium = bool(self.multi_monitor_aquarium)
         return self
 
 
@@ -49,6 +51,7 @@ def load_settings() -> AppSettings:
                 warn_seconds=int(raw.get("warn_seconds", 60)),
                 show_countdown=bool(raw.get("show_countdown", False)),
                 background_mode=str(raw.get("background_mode", "video")),
+                multi_monitor_aquarium=bool(raw.get("multi_monitor_aquarium", True)),
             ).clamp()
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass

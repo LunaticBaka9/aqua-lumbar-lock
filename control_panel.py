@@ -133,6 +133,7 @@ class ControlPanelWindow(QWidget):
 
     applyDurationRequested = Signal(int, int)
     backgroundModeChanged = Signal(str)
+    multiMonitorAquariumToggled = Signal(bool)
     showCountdownToggled = Signal(bool)
     resetTimerRequested = Signal()
     snoozeRequested = Signal()
@@ -147,6 +148,7 @@ class ControlPanelWindow(QWidget):
         break_seconds: int,
         show_countdown: bool = False,
         background_mode: str = "video",
+        multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         parent=None,
     ) -> None:
@@ -328,6 +330,15 @@ class ControlPanelWindow(QWidget):
         self.bg_mode_combo.currentIndexChanged.connect(self._on_bg_mode_changed)
         cfg_grid.addWidget(self.bg_mode_combo, 3, 1, 1, 3)
 
+        self.multi_monitor_checkbox = QCheckBox(
+            "所有屏幕均渲染水族馆背景（副屏仅显示纯净水族馆，关闭则显示护腰指南）"
+        )
+        self.multi_monitor_checkbox.setChecked(multi_monitor_aquarium)
+        self.multi_monitor_checkbox.toggled.connect(
+            self.multiMonitorAquariumToggled.emit
+        )
+        cfg_grid.addWidget(self.multi_monitor_checkbox, 4, 0, 1, 4)
+
         body_layout.addWidget(cfg_grp)
 
         # 3. Core Actions GroupBox
@@ -426,11 +437,17 @@ class ControlPanelWindow(QWidget):
         progress: float,
         background_mode: str,
         resolved_background: str,
+        multi_monitor_aquarium: bool,
     ) -> None:
         if self.show_cd_checkbox.isChecked() != show_countdown:
             self.show_cd_checkbox.blockSignals(True)
             self.show_cd_checkbox.setChecked(show_countdown)
             self.show_cd_checkbox.blockSignals(False)
+
+        if self.multi_monitor_checkbox.isChecked() != multi_monitor_aquarium:
+            self.multi_monitor_checkbox.blockSignals(True)
+            self.multi_monitor_checkbox.setChecked(multi_monitor_aquarium)
+            self.multi_monitor_checkbox.blockSignals(False)
 
         mode_idx = self.bg_mode_combo.findData(background_mode)
         if mode_idx >= 0 and self.bg_mode_combo.currentIndex() != mode_idx:
@@ -471,6 +488,7 @@ class ControlPanelWindow(QWidget):
         controls_idle = not locked
         self.apply_btn.setEnabled(controls_idle)
         self.bg_mode_combo.setEnabled(controls_idle)
+        self.multi_monitor_checkbox.setEnabled(controls_idle)
         self.reset_btn.setEnabled(controls_idle)
         self.snooze_btn.setEnabled(controls_idle)
         self.pause_btn.setEnabled(controls_idle)

@@ -7,7 +7,7 @@ Window {
     required property var targetScreen
 
     visible: false
-    color: "#003399"
+    color: controller.multiMonitorAquarium ? "#001433" : "#003399"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     width: targetScreen ? targetScreen.size.width : 1280
     height: targetScreen ? targetScreen.size.height : 720
@@ -40,8 +40,13 @@ Window {
         }
     }
 
+    Component.onDestruction: {
+        content.stopMedia()
+    }
+
     SecondaryLockContent {
         id: content
         anchors.fill: parent
+        hostWindow: root
     }
 }

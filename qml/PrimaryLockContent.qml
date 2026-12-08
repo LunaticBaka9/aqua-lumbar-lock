@@ -7,6 +7,7 @@ FocusScope {
 
     property bool videoFailed: false
     property bool view3DFailed: false
+    property bool hudVisible: true
 
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool use3DLayer: controller.resolvedBackgroundMode === "3d" && !view3DFailed
@@ -14,10 +15,22 @@ FocusScope {
     focus: true
 
     Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_H || event.key === Qt.Key_Tab) {
+            keyGuard.hudVisible = !keyGuard.hudVisible
+        }
         event.accepted = true
     }
     Keys.onReleased: function(event) {
         event.accepted = true
+    }
+
+    Connections {
+        target: controller
+        function onStateChanged() {
+            if (!controller.locked) {
+                keyGuard.hudVisible = true
+            }
+        }
     }
 
     function stopMedia() {
@@ -99,9 +112,10 @@ FocusScope {
         anchors.bottomMargin: 42
     }
 
-    // Instant Lock Mode bottom-left floating XP tooltip pill
+    // Bottom-left floating XP status pill (instant exit hint + double-click to restore hidden HUD)
     Rectangle {
-        visible: controller.instantMode
+        id: bottomLeftPill
+        visible: controller.instantMode || !keyGuard.hudVisible
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.leftMargin: 28
@@ -139,10 +153,25 @@ FocusScope {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "立马锁屏模式 · 点击屏幕任意位置或右侧按钮即可退出"
+                text: controller.instantMode
+                    ? (keyGuard.hudVisible
+                        ? "立马锁屏模式 · 点击空白退出 · 右上角 × 或 H/Tab 隐藏浮窗"
+                        : "立马锁屏模式 · 点击空白退出 · 双击此处或按 H/Tab 唤出浮窗")
+                    : ("护腰休息中 · 剩余 " + controller.remainingText + " · 双击此处或按 H/Tab 唤出浮窗")
                 color: "#1A2540"
                 font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                 font.pixelSize: 13
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: function(mouse) {
+                mouse.accepted = true
+            }
+            onDoubleClicked: {
+                keyGuard.hudVisible = true
             }
         }
     }
@@ -152,6 +181,7 @@ FocusScope {
     // =========================================================================
     Rectangle {
         id: xpHud
+        visible: keyGuard.hudVisible
         width: 396
         height: titleBar.height + hudColumn.implicitHeight + 34
         anchors.top: parent.top
@@ -162,6 +192,14 @@ FocusScope {
         color: "#ECE9D8"
         border.color: "#002B8A"
         border.width: 2
+
+        // Absorb stray clicks on the HUD card so they don't fall through to instant-exit backdrop
+        MouseArea {
+            anchors.fill: parent
+            onClicked: function(mouse) {
+                mouse.accepted = true
+            }
+        }
 
         // Outer raised light bevel rim
         Rectangle {
@@ -292,17 +330,25 @@ FocusScope {
                     }
                 }
 
-                // Red glossy XP close button (enabled in Instant Mode, dimmed in Forced Mode)
+                // Red glossy XP close button: hides only this floating XP HUD card
                 Rectangle {
                     width: 21
                     height: 21
                     radius: 3
-                    border.color: "#F8D7D2"
+                    border.color: closeCapMouse.containsMouse ? "#FFFFFF" : "#F8D7D2"
                     border.width: 1
-                    opacity: controller.instantMode ? 1.0 : 0.65
+                    opacity: 1.0
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: closeCapMouse.pressed ? "#A52C1E" : "#F37E6B" }
-                        GradientStop { position: 0.5; color: "#DC442E" }
+                        GradientStop {
+                            position: 0.0
+                            color: closeCapMouse.pressed
+                                ? "#A52C1E"
+                                : (closeCapMouse.containsMouse ? "#FF9A8A" : "#F37E6B")
+                        }
+                        GradientStop {
+                            position: 0.5
+                            color: closeCapMouse.containsMouse ? "#EB513A" : "#DC442E"
+                        }
                         GradientStop { position: 1.0; color: "#A82414" }
                     }
 
@@ -317,9 +363,11 @@ FocusScope {
                     MouseArea {
                         id: closeCapMouse
                         anchors.fill: parent
-                        enabled: controller.instantMode
-                        cursorShape: controller.instantMode ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: controller.exitInstantLock()
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            keyGuard.hudVisible = false
+                        }
                     }
                 }
             }

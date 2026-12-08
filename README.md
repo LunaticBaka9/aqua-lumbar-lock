@@ -11,8 +11,8 @@
 - **XP 复古主控制面板**（[`control_panel.py`](control_panel.py)）：采用 `#ECE9D8` 经典窗口底色、XP Luna 光泽蓝标题栏、凹槽 LCD 状态框与立体 3D 按钮。
 - **锁屏右侧拟物立体强化**（[`qml/PrimaryLockContent.qml`](qml/PrimaryLockContent.qml) & [`qml/SecondaryLockContent.qml`](qml/SecondaryLockContent.qml)）：使用高光顶边/左边与深色内阴影形成凹凸立体边框、多段光泽 Luna 标题条、凹槽分段进度条与立体护腰动作卡片。
 - **主副屏双屏分工**：
-  - **主屏**：支持 **实景视频模式**（静音循环播放 [`aquarium.mp4`](aquarium.mp4)）与 **实时 3D 水族馆模式**（基于 Qt Quick 3D 的珊瑚礁、正弦摆尾热带鱼群、动态焦散与 240 颗实例化气泵气泡柱），底部统一叠加 [`qml/XpClockPlaque.qml`](qml/XpClockPlaque.qml) 实时电子时钟。
-  - **副屏**：复古 `#003399` 深蓝背景搭配左侧同步倒计时窗体与右侧 XP 拟物三步护腰拉伸指南（起身离座、双手叉腰后仰 10 秒、远眺放松眼颈）。
+  - **主屏**：支持 **实景视频模式**（静音循环播放 [`aquarium.mp4`](aquarium.mp4)）与 **实时 3D 水族馆模式**（基于 Qt Quick 3D 的珊瑚礁、正弦摆尾热带鱼群、动态焦散与 240 颗实例化气泵气泡柱），底部统一叠加 [`qml/XpClockPlaque.qml`](qml/XpClockPlaque.qml) 实时电子时钟；右上角 XP 悬浮窗支持点击标题栏 `×` 隐藏（不退出锁屏），按 `H` / `Tab` 或双击左下角角标可随时重新唤出。
+  - **副屏**：默认开启 **“所有屏幕均渲染水族馆背景”**（配置项 `multi_monitor_aquarium`，命令行参数 `--multi-monitor-aquarium` / `--no-multi-monitor-aquarium`），按副屏自身分辨率与 DPI 渲染纯净全屏水族馆（不重复堆叠 XP 浮窗）；关闭后则显示经典 `#003399` 深蓝 XP 护腰拉伸指南。
 
 ### 2. 护腰“无感不催命”工作流
 

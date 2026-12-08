@@ -107,6 +107,7 @@ class PomodoroController(QObject):
         *,
         show_countdown: bool = False,
         background_mode: str = "video",
+        multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         use_subprocess_worker: bool = False,
         worker_mode: bool = False,
@@ -137,6 +138,7 @@ class PomodoroController(QObject):
         self._background_mode = (
             background_mode if background_mode in VALID_BACKGROUND_MODES else "video"
         )
+        self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._quick3d_failed = False
         self._video_failed = False
@@ -261,6 +263,10 @@ class PomodoroController(QObject):
     def backgroundMode(self) -> str:
         return self._background_mode
 
+    @Property(bool, notify=videoStateChanged)
+    def multiMonitorAquarium(self) -> bool:
+        return self._multi_monitor_aquarium
+
     @Property(str, notify=videoStateChanged)
     def resolvedBackgroundMode(self) -> str:
         video_ready = self._use_video and not self._video_failed
@@ -339,6 +345,7 @@ class PomodoroController(QObject):
                 warn_seconds=self.warn_seconds,
                 show_countdown=self._show_countdown,
                 background_mode=self._background_mode,
+                multi_monitor_aquarium=self._multi_monitor_aquarium,
             )
         )
 
@@ -369,6 +376,17 @@ class PomodoroController(QObject):
             self._background_mode,
             self.resolvedBackgroundMode,
         )
+
+    @Slot(bool)
+    def setMultiMonitorAquarium(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if self._locked or val == self._multi_monitor_aquarium:
+            return
+        self._multi_monitor_aquarium = val
+        self._save_current_settings()
+        self.videoStateChanged.emit()
+        self._update_ui()
+        logger.info("Updated multi-monitor aquarium mode: %s", val)
 
     @Slot(int, int)
     def applyDurations(self, focus_sec: int, break_sec: int) -> None:
@@ -623,6 +641,9 @@ class PomodoroController(QObject):
                 str(self.break_seconds),
                 "--background-mode",
                 self._background_mode,
+                "--multi-monitor-aquarium"
+                if self._multi_monitor_aquarium
+                else "--no-multi-monitor-aquarium",
             ]
         )
         if instant:
@@ -773,6 +794,7 @@ class PomodoroController(QObject):
                 progress=prog,
                 background_mode=self._background_mode,
                 resolved_background=self.resolvedBackgroundMode,
+                multi_monitor_aquarium=self._multi_monitor_aquarium,
             )
 
     @Slot()
@@ -857,6 +879,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="背景渲染模式: video / 3d",
     )
     parser.add_argument(
+        "--multi-monitor-aquarium",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="所有屏幕（含副屏）均渲染纯水族馆背景（可用 --no-multi-monitor-aquarium 关闭）",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="执行非阻塞初始化与 QML 校验后退出",
@@ -920,6 +948,11 @@ def main() -> int:
         if args.background_mode is not None
         else settings.background_mode
     )
+    multi_monitor_aquarium = (
+        args.multi_monitor_aquarium
+        if args.multi_monitor_aquarium is not None
+        else settings.multi_monitor_aquarium
+    )
 
     direct_lock = args.lock_worker or args.lock_now or args.instant_lock or args.check
     engine = QQmlApplicationEngine(app)
@@ -930,6 +963,7 @@ def main() -> int:
         warn_seconds=settings.warn_seconds,
         show_countdown=settings.show_countdown,
         background_mode=bg_mode,
+        multi_monitor_aquarium=multi_monitor_aquarium,
         quick3d_available=quick3d_ready,
         use_subprocess_worker=not direct_lock,
         worker_mode=args.lock_worker,
@@ -952,10 +986,12 @@ def main() -> int:
             break_seconds,
             show_countdown=settings.show_countdown,
             background_mode=bg_mode,
+            multi_monitor_aquarium=multi_monitor_aquarium,
             quick3d_available=quick3d_ready,
         )
         panel.applyDurationRequested.connect(controller.applyDurations)
         panel.backgroundModeChanged.connect(controller.setBackgroundMode)
+        panel.multiMonitorAquariumToggled.connect(controller.setMultiMonitorAquarium)
         panel.showCountdownToggled.connect(controller.setShowCountdown)
         panel.resetTimerRequested.connect(controller.resetFocus)
         panel.snoozeRequested.connect(controller.snoozeFiveMinutes)
