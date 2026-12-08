@@ -26,20 +26,6 @@ Window {
         }
     }
 
-    onActiveChanged: {
-        if (!active && controller.locked && visible) {
-            requestActivate()
-            content.forceActiveFocus()
-        }
-    }
-
-    onVisibleChanged: {
-        if (visible && controller.locked) {
-            requestActivate()
-            content.forceActiveFocus()
-        }
-    }
-
     Component.onDestruction: {
         content.stopMedia()
     }

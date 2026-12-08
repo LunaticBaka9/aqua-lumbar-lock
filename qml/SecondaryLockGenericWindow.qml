@@ -21,19 +21,9 @@ Window {
         }
     }
 
-    onActiveChanged: {
-        if (!active && controller.locked && visible) {
-            raise()
-            requestActivate()
-            content.forceActiveFocus()
-        }
-    }
-
     onVisibleChanged: {
         if (visible && controller.locked) {
             raise()
-            requestActivate()
-            content.forceActiveFocus()
         }
     }
 
