@@ -8,8 +8,17 @@ import random
 import struct
 from pathlib import Path
 
-from PySide6.QtCore import Property, QByteArray, QObject, QSize, QUrl, Signal
-from PySide6.QtGui import QVector3D
+from PySide6.QtCore import (
+    Property,
+    QByteArray,
+    QObject,
+    QSize,
+    QTimer,
+    QUrl,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QMatrix4x4, QVector3D
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick3D import QQuick3DGeometry, QQuick3DTextureData
 
@@ -129,6 +138,114 @@ _FISH_PRESETS: tuple[dict, ...] = (
         "tailAmp": 1.35,
         "phase": 4.9,
     },
+)
+
+# 8 additional MA3 species unlocked in multi-monitor panoramic mode so fish populate
+# left/right extended reef wings and swim continuously across monitor seams.
+_PANORAMA_EXTRA_FISH: tuple[dict, ...] = (
+    {
+        "species": "queen_angelfish",
+        "scale": 0.80,
+        "pos": (-168.0, 32.0, 14.0),
+        "vel": (17.5, -1.2, -1.8),
+        "tailSpeed": 5.0,
+        "tailAmp": 1.12,
+        "phase": 0.6,
+    },
+    {
+        "species": "picasso_triggerfish",
+        "scale": 0.74,
+        "pos": (174.0, 26.0, 8.0),
+        "vel": (-18.0, 1.1, 2.0),
+        "tailSpeed": 4.9,
+        "tailAmp": 1.08,
+        "phase": 1.5,
+    },
+    {
+        "species": "achilles_tang",
+        "scale": 0.74,
+        "pos": (-215.0, 14.0, 20.0),
+        "vel": (19.5, 1.4, -2.2),
+        "tailSpeed": 5.8,
+        "tailAmp": 1.24,
+        "phase": 2.4,
+    },
+    {
+        "species": "purple_tang",
+        "scale": 0.78,
+        "pos": (212.0, 42.0, 10.0),
+        "vel": (-19.0, -1.3, 1.6),
+        "tailSpeed": 5.7,
+        "tailAmp": 1.22,
+        "phase": 3.2,
+    },
+    {
+        "species": "french_angelfish",
+        "scale": 0.76,
+        "pos": (-132.0, 48.0, -4.0),
+        "vel": (16.0, -0.9, 2.1),
+        "tailSpeed": 4.7,
+        "tailAmp": 1.06,
+        "phase": 4.0,
+    },
+    {
+        "species": "regal_angelfish",
+        "scale": 0.78,
+        "pos": (136.0, 10.0, 24.0),
+        "vel": (-16.5, 1.2, -1.9),
+        "tailSpeed": 5.1,
+        "tailAmp": 1.14,
+        "phase": 4.8,
+    },
+    {
+        "species": "blue_ring_angelfish",
+        "scale": 0.76,
+        "pos": (-245.0, 38.0, 4.0),
+        "vel": (17.0, -1.0, 1.8),
+        "tailSpeed": 4.8,
+        "tailAmp": 1.10,
+        "phase": 5.5,
+    },
+    {
+        "species": "threadfin_butterflyfish",
+        "scale": 0.76,
+        "pos": (244.0, 18.0, 16.0),
+        "vel": (-17.5, 1.1, -2.0),
+        "tailSpeed": 5.4,
+        "tailAmp": 1.18,
+        "phase": 0.9,
+    },
+)
+
+# Lateral reef & sand extension wings activated ONLY in multi-monitor panoramic mode.
+# Format: (source_prop_name, offset_x, offset_y, offset_z, scale_x, scale_y, scale_z)
+_PANORAMA_WING_PLACEMENTS: tuple[
+    tuple[str, float, float, float, float, float, float], ...
+] = (
+    # Seamless mirrored coral-sand seabed & front gravel strip spanning X in [-620, +620]
+    ("floorfront", -398.0, 0.0, 0.0, -1.0, 1.0, 1.0),
+    ("floorfront", 398.0, 0.0, 0.0, -1.0, 1.0, 1.0),
+    ("floor15top", -460.0, 0.0, 0.0, -1.0, 1.0, 1.0),
+    ("floor15top", 460.0, 0.0, 0.0, -1.0, 1.0, 1.0),
+    # Left panoramic reef wing (X ~ [-430, -195]) — organic asymmetric arrangement
+    ("rockright", -395.0, 0.0, -4.0, 1.0, 1.0, 1.0),
+    ("rockrightcap", -395.0, 0.0, -4.0, 1.0, 1.0, 1.0),
+    ("anemone", -405.0, 0.0, -6.0, 1.0, 1.0, 1.0),
+    ("gorgonia", -425.0, -2.0, -4.0, 1.0, 1.0, 1.0),
+    ("touchmenot", -460.0, 0.0, -8.0, 1.0, 1.0, 1.0),
+    ("elkhorn", -365.0, -4.0, -10.0, 1.0, 0.92, 1.0),
+    ("barnacles", -345.0, 0.0, -10.0, 1.0, 1.0, 1.0),
+    ("clam1", -315.0, 0.0, -4.0, 1.0, 1.0, 1.0),
+    ("elephantear6", -505.0, -2.0, -6.0, 1.0, 0.95, 1.0),
+    # Right panoramic reef wing (X ~ [+195, +430]) — distinct coral grouping from left wing
+    ("cave", 335.0, 0.0, -8.0, 1.0, 0.96, 1.0),
+    ("caveback", 335.0, 0.0, -8.0, 1.0, 0.96, 1.0),
+    ("whitecoral", 340.0, 0.0, -6.0, 1.0, 1.0, 1.0),
+    ("greencarpet3", 340.0, 0.0, -6.0, 1.0, 1.0, 1.0),
+    ("seafan2", 415.0, 0.0, -4.0, 1.0, 1.0, 1.0),
+    ("distance", 510.0, 0.0, -4.0, 1.0, 1.0, 1.0),
+    ("transluccoral", 265.0, 0.0, -6.0, 1.0, 1.0, 1.0),
+    ("fingercoral", 195.0, 0.0, -4.0, 1.0, 1.0, 1.0),
 )
 
 
@@ -300,7 +417,9 @@ class MA3AssetCatalog(QObject):
         super().__init__(parent)
         self._has_extracted_assets = False
         self._tank_meshes: list[dict] = []
+        self._panorama_wing_meshes: list[dict] = []
         self._fish_list: list[dict] = []
+        self._panorama_fish_list: list[dict] = []
         self._starfish: dict = {}
         self._caustics_texture_url = ""
         self._bubbles_texture_url = ""
@@ -358,9 +477,12 @@ class MA3AssetCatalog(QObject):
                 }
 
         fish_dict = data.get("fish", {})
-        fish_items: list[dict] = []
-        if isinstance(fish_dict, dict):
-            for preset in _FISH_PRESETS:
+
+        def _build_fish_entries(presets: tuple[dict, ...]) -> list[dict]:
+            built: list[dict] = []
+            if not isinstance(fish_dict, dict):
+                return built
+            for preset in presets:
                 species = preset["species"]
                 info = fish_dict.get(species)
                 if not isinstance(info, dict):
@@ -374,7 +496,7 @@ class MA3AssetCatalog(QObject):
                 half_len = max(8.0, 0.5 * (float(bmax[2]) - float(bmin[2])))
                 px, py, pz = preset["pos"]
                 vx, vy, vz = preset["vel"]
-                fish_items.append(
+                built.append(
                     {
                         "species": species,
                         "meshPath": str(mesh_path.resolve()),
@@ -392,10 +514,39 @@ class MA3AssetCatalog(QObject):
                         "bodyHalfLen": half_len,
                     }
                 )
+            return built
+
+        fish_items = _build_fish_entries(_FISH_PRESETS)
+        panorama_fish = fish_items + _build_fish_entries(_PANORAMA_EXTRA_FISH)
+
+        # Build lateral panorama wing meshes from extracted props (only loaded in multi-monitor mode)
+        by_prop: dict[str, list[dict]] = {}
+        for item in tank_items:
+            by_prop.setdefault(item["prop"], []).append(item)
+
+        wing_items: list[dict] = []
+        for prop_name, ox, oy, oz, sx, sy, sz in _PANORAMA_WING_PLACEMENTS:
+            for src in by_prop.get(prop_name, ()):
+                wing_items.append(
+                    {
+                        "prop": prop_name,
+                        "meshPath": src["meshPath"],
+                        "textureUrl": src["textureUrl"],
+                        "alphaCutout": src["alphaCutout"],
+                        "px": ox,
+                        "py": oy,
+                        "pz": oz,
+                        "sx": sx,
+                        "sy": sy,
+                        "sz": sz,
+                    }
+                )
 
         if tank_items and fish_items and self._caustics_texture_url:
             self._tank_meshes = tank_items
+            self._panorama_wing_meshes = wing_items
             self._fish_list = fish_items
+            self._panorama_fish_list = panorama_fish
             self._has_extracted_assets = True
 
     def _get_has_extracted_assets(self) -> bool:
@@ -404,8 +555,14 @@ class MA3AssetCatalog(QObject):
     def _get_tank_meshes(self) -> list[dict]:
         return self._tank_meshes
 
+    def _get_panorama_wing_meshes(self) -> list[dict]:
+        return self._panorama_wing_meshes
+
     def _get_fish_list(self) -> list[dict]:
         return self._fish_list
+
+    def _get_panorama_fish_list(self) -> list[dict]:
+        return self._panorama_fish_list
 
     def _get_starfish(self) -> dict:
         return self._starfish
@@ -420,7 +577,13 @@ class MA3AssetCatalog(QObject):
         bool, _get_has_extracted_assets, notify=catalogChanged
     )
     tankMeshes = Property("QVariantList", _get_tank_meshes, notify=catalogChanged)
+    panoramaWingMeshes = Property(
+        "QVariantList", _get_panorama_wing_meshes, notify=catalogChanged
+    )
     fishList = Property("QVariantList", _get_fish_list, notify=catalogChanged)
+    panoramaFishList = Property(
+        "QVariantList", _get_panorama_fish_list, notify=catalogChanged
+    )
     starfish = Property("QVariantMap", _get_starfish, notify=catalogChanged)
     causticsTextureUrl = Property(str, _get_caustics_texture_url, notify=catalogChanged)
     bubblesTextureUrl = Property(str, _get_bubbles_texture_url, notify=catalogChanged)
@@ -919,8 +1082,573 @@ class BubblePlumeCatalog(QObject):
     instances = Property("QVariantList", _get_instances, notify=instancesChanged)
 
 
+_FALLBACK_FISH_PRESETS: tuple[dict, ...] = (
+    {
+        "x": -120.0,
+        "y": 24.0,
+        "z": 18.0,
+        "vx": 54.0,
+        "vy": 3.0,
+        "vz": -8.0,
+        "phase": 0.2,
+        "isSmall": False,
+    },
+    {
+        "x": 140.0,
+        "y": 42.0,
+        "z": 5.0,
+        "vx": -62.0,
+        "vy": -4.0,
+        "vz": 10.0,
+        "phase": 1.1,
+        "isSmall": False,
+    },
+    {
+        "x": -45.0,
+        "y": -8.0,
+        "z": 48.0,
+        "vx": 46.0,
+        "vy": 5.0,
+        "vz": -6.0,
+        "phase": 2.3,
+        "isSmall": False,
+    },
+    {
+        "x": -82.0,
+        "y": -22.0,
+        "z": 32.0,
+        "vx": 44.0,
+        "vy": -3.0,
+        "vz": 8.0,
+        "phase": 3.1,
+        "isSmall": False,
+    },
+    {
+        "x": 175.0,
+        "y": 8.0,
+        "z": -24.0,
+        "vx": -55.0,
+        "vy": 4.0,
+        "vz": 12.0,
+        "phase": 4.0,
+        "isSmall": False,
+    },
+    {
+        "x": -165.0,
+        "y": -32.0,
+        "z": -10.0,
+        "vx": 50.0,
+        "vy": 6.0,
+        "vz": -10.0,
+        "phase": 4.9,
+        "isSmall": False,
+    },
+    {
+        "x": 55.0,
+        "y": 66.0,
+        "z": -85.0,
+        "vx": -48.0,
+        "vy": -2.0,
+        "vz": -14.0,
+        "phase": 5.4,
+        "isSmall": False,
+    },
+    {
+        "x": -195.0,
+        "y": 58.0,
+        "z": -115.0,
+        "vx": 45.0,
+        "vy": -5.0,
+        "vz": 14.0,
+        "phase": 0.8,
+        "isSmall": False,
+    },
+    {
+        "x": 95.0,
+        "y": 12.0,
+        "z": -145.0,
+        "vx": -42.0,
+        "vy": 4.0,
+        "vz": 11.0,
+        "phase": 1.9,
+        "isSmall": False,
+    },
+    {
+        "x": 180.0,
+        "y": -28.0,
+        "z": -90.0,
+        "vx": -48.0,
+        "vy": 3.0,
+        "vz": -9.0,
+        "phase": 2.7,
+        "isSmall": False,
+    },
+    {
+        "x": -20.0,
+        "y": 52.0,
+        "z": -42.0,
+        "vx": 66.0,
+        "vy": 2.0,
+        "vz": 5.0,
+        "phase": 0.4,
+        "isSmall": True,
+    },
+    {
+        "x": -42.0,
+        "y": 44.0,
+        "z": -56.0,
+        "vx": 68.0,
+        "vy": -2.0,
+        "vz": 6.0,
+        "phase": 1.4,
+        "isSmall": True,
+    },
+)
+
+_MA3_OBSTACLES: tuple[tuple[float, float, float, float], ...] = (
+    (-42.0, -12.0, -32.0, 34.0),
+    (28.0, 26.0, -52.0, 34.0),
+    (118.0, -10.0, -42.0, 36.0),
+    (-148.0, -6.0, -56.0, 34.0),
+    (-280.0, -8.0, -44.0, 36.0),
+    (295.0, -6.0, -44.0, 36.0),
+)
+
+_FALLBACK_OBSTACLES: tuple[tuple[float, float, float, float], ...] = (
+    (-215.0, -90.0, -115.0, 78.0),
+    (225.0, -88.0, -100.0, 80.0),
+    (-135.0, -95.0, -215.0, 72.0),
+    (145.0, -95.0, -205.0, 72.0),
+)
+
+
+class AquariumWorldState(QObject):
+    """Single shared 3D aquarium world clock, fish/bubble simulation, and off-axis frustum solver.
+
+    Shared across all display View3D instances so fish swim seamlessly across monitor borders
+    and all screens remain phase-locked in animation time, caustics, camera motion, and bubbles.
+    """
+
+    frameUpdated = Signal()
+    topologyChanged = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._elapsed = 0.0
+        self._is_multi_monitor = False
+        self._topology_revision = 0
+        self._vx_min = 0.0
+        self._vy_min = 0.0
+        self._vw = 1920.0
+        self._vh = 1080.0
+        self._ref_h = 1080.0
+        self._fish_x_bound = 116.0
+
+        self._catalog = MA3AssetCatalog(self)
+        self._use_extracted = self._catalog.hasExtractedAssets
+        self._bubble_catalog = BubblePlumeCatalog(self)
+
+        self._fish_sim: list[dict] = []
+        self._bubble_sim: list[dict] = []
+        self._fish_transforms: list[float] = []
+        self._bubble_transforms: list[float] = []
+        self._camera_pos = QVector3D(0.0, 20.0, 248.0)
+        self._camera_yaw = 0.0
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._on_tick)
+
+        self._rebuild_simulation()
+
+    def configure_topology(
+        self,
+        screen_rects: list[tuple[float, float, float, float]],
+        *,
+        multi_monitor: bool,
+    ) -> None:
+        """Compute virtual desktop bounding box from active QScreen logical geometries."""
+        valid = [
+            (float(x), float(y), max(1.0, float(w)), max(1.0, float(h)))
+            for x, y, w, h in screen_rects
+            if w > 0 and h > 0
+        ]
+        prev_multi = self._is_multi_monitor
+        if multi_monitor and len(valid) >= 2:
+            self._vx_min = min(r[0] for r in valid)
+            self._vy_min = min(r[1] for r in valid)
+            vx_max = max(r[0] + r[2] for r in valid)
+            vy_max = max(r[1] + r[3] for r in valid)
+            self._vw = max(1.0, vx_max - self._vx_min)
+            self._vh = max(1.0, vy_max - self._vy_min)
+            # Reference single-screen height keeps vertical reef scale identical to single-screen
+            self._ref_h = max(r[3] for r in valid)
+            self._is_multi_monitor = True
+
+            # Derive panoramic horizontal swimming span from total virtual aspect ratio
+            fov_y = 27.0 if self._use_extracted else 48.0
+            cam_z = 248.0 if self._use_extracted else 345.0
+            half_h_at_zero = (
+                cam_z
+                * math.tan(math.radians(fov_y * 0.5))
+                * (self._vh / max(1.0, self._ref_h))
+            )
+            half_w_at_zero = half_h_at_zero * (self._vw / max(1.0, self._vh))
+            self._fish_x_bound = (
+                max(150.0, min(360.0, half_w_at_zero * 1.05))
+                if self._use_extracted
+                else max(240.0, min(520.0, half_w_at_zero * 0.95))
+            )
+        else:
+            if valid:
+                self._vx_min, self._vy_min, self._vw, self._vh = valid[0]
+                self._ref_h = self._vh
+            else:
+                self._vx_min, self._vy_min, self._vw, self._vh = (
+                    0.0,
+                    0.0,
+                    1920.0,
+                    1080.0,
+                )
+                self._ref_h = 1080.0
+            self._is_multi_monitor = False
+            self._fish_x_bound = 116.0 if self._use_extracted else 235.0
+
+        if prev_multi != self._is_multi_monitor or not self._fish_sim:
+            self._rebuild_simulation()
+        else:
+            self._update_camera()
+            self._pack_transforms()
+        self._topology_revision += 1
+        self.topologyChanged.emit()
+        self.frameUpdated.emit()
+
+    def set_running(self, running: bool) -> None:
+        if running:
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
+
+    def _rebuild_simulation(self) -> None:
+        if self._use_extracted:
+            presets = (
+                self._catalog.panoramaFishList
+                if self._is_multi_monitor
+                else self._catalog.fishList
+            )
+            self._fish_sim = [
+                {
+                    "x": float(s["x"]),
+                    "y": float(s["y"]),
+                    "z": float(s["z"]),
+                    "vx": float(s["vx"]),
+                    "vy": float(s["vy"]),
+                    "vz": float(s["vz"]),
+                    "phase": float(s["phase"]),
+                    "isSmall": s["species"] in ("blue_damselfish", "royal_gramma"),
+                    "yaw": math.degrees(math.atan2(float(s["vx"]), float(s["vz"]))),
+                    "pitch": 0.0,
+                    "roll": 0.0,
+                }
+                for s in presets
+            ]
+        else:
+            self._fish_sim = [
+                {
+                    "x": float(s["x"]),
+                    "y": float(s["y"]),
+                    "z": float(s["z"]),
+                    "vx": float(s["vx"]),
+                    "vy": float(s["vy"]),
+                    "vz": float(s["vz"]),
+                    "phase": float(s["phase"]),
+                    "isSmall": bool(s["isSmall"]),
+                    "yaw": math.degrees(math.atan2(float(s["vx"]), float(s["vz"]))),
+                    "pitch": 0.0,
+                    "roll": 0.0,
+                }
+                for s in _FALLBACK_FISH_PRESETS
+            ]
+
+        self._bubble_sim = [
+            {
+                "h": float(item["phase"]),
+                "speed": float(item["speed"]),
+                "radius": float(item["radius"]),
+                "angle": float(item["angle"]),
+                "radialFrac": float(item["radialFrac"]),
+                "wobbleFreq": float(item["wobbleFreq"]),
+                "wobbleAmp": float(item["wobbleAmp"]),
+            }
+            for item in self._bubble_catalog.instances
+        ]
+        self._update_camera()
+        self._pack_transforms()
+
+    def _update_camera(self) -> None:
+        t = self._elapsed
+        if self._use_extracted:
+            if self._is_multi_monitor:
+                # Pure coplanar horizontal drift (yaw=0) preserves pixel-exact off-axis seam alignment
+                pan_x = math.sin(t * 0.065) * 24.0
+                bob_y = 20.0 + math.cos(t * 0.12) * 1.2
+                self._camera_pos = QVector3D(pan_x, bob_y, 248.0)
+                self._camera_yaw = 0.0
+            else:
+                pan_x = math.sin(t * 0.085) * 38.0
+                bob_y = 20.0 + math.cos(t * 0.14) * 1.4
+                self._camera_pos = QVector3D(pan_x, bob_y, 248.0)
+                self._camera_yaw = math.sin(t * 0.085) * -1.6
+        else:
+            pan_x = math.sin(t * 0.14) * (10.0 if self._is_multi_monitor else 14.0)
+            bob_y = 14.0 + math.cos(t * 0.18) * 3.0
+            self._camera_pos = QVector3D(pan_x, bob_y, 345.0)
+            self._camera_yaw = (
+                0.0 if self._is_multi_monitor else math.sin(t * 0.10) * 1.4
+            )
+
+    def _pack_transforms(self) -> None:
+        f_flat: list[float] = []
+        for f in self._fish_sim:
+            f_flat.extend((f["x"], f["y"], f["z"], f["pitch"], f["yaw"], f["roll"]))
+        self._fish_transforms = f_flat
+
+        plume_h = 128.0 if self._use_extracted else 280.0
+        base_r = 1.6 if self._use_extracted else 4.0
+        top_r = 9.5 if self._use_extracted else 22.0
+        sz_scale = 1.0 if self._use_extracted else 2.0
+        t = self._elapsed
+
+        b_flat: list[float] = []
+        for bs in self._bubble_sim:
+            h = bs["h"]
+            cone_r = base_r + (top_r - base_r) * (h**0.80)
+            rad_dist = bs["radialFrac"] * cone_r
+            ang = bs["angle"] + h * 1.15
+            sway_scale = 0.35 + 0.90 * h
+            wob_x = (
+                math.sin(t * bs["wobbleFreq"] + bs["angle"] * 3.1 + h * 7.0)
+                * bs["wobbleAmp"]
+                * sway_scale
+            )
+            wob_z = (
+                math.cos(t * (bs["wobbleFreq"] * 0.82) + bs["angle"] * 2.3 + h * 5.8)
+                * bs["wobbleAmp"]
+                * sway_scale
+                * 0.6
+            )
+            sc = bs["radius"] * sz_scale * (0.85 + 0.25 * h)
+            b_flat.extend(
+                (
+                    math.cos(ang) * rad_dist + wob_x,
+                    h * plume_h,
+                    math.sin(ang) * rad_dist * 0.65 + wob_z,
+                    sc,
+                )
+            )
+        self._bubble_transforms = b_flat
+
+    def _on_tick(self) -> None:
+        self.step(0.033)
+
+    @Slot(float)
+    def step(self, dt: float) -> None:
+        """Advance shared clock, fish school, and single global bubble plume by dt seconds."""
+        self._elapsed += dt
+        t = self._elapsed
+
+        obstacles = _MA3_OBSTACLES if self._use_extracted else _FALLBACK_OBSTACLES
+        x_bound = self._fish_x_bound
+        y_top = 56.0 if self._use_extracted else 96.0
+        y_bot = -4.0 if self._use_extracted else -68.0
+        z_front = 38.0 if self._use_extracted else 78.0
+        z_back = -18.0 if self._use_extracted else -205.0
+        wander = 4.6 if self._use_extracted else 10.0
+        sep_r = 22.0 if self._use_extracted else 42.0
+        max_vy = 7.5 if self._use_extracted else 18.0
+
+        fs = self._fish_sim
+        n_fish = len(fs)
+        for i in range(n_fish):
+            f = fs[i]
+            ph = f["phase"]
+            ax = math.sin(t * 0.42 + ph * 2.1) * wander
+            ay = math.cos(t * 0.58 + ph * 1.7) * (wander * 0.65)
+            az = math.sin(t * 0.36 + ph * 1.3) * (wander * 0.75)
+
+            if f["x"] > x_bound:
+                ax -= (f["x"] - x_bound) * 1.35
+            elif f["x"] < -x_bound:
+                ax += (-x_bound - f["x"]) * 1.35
+            if f["y"] > y_top:
+                ay -= (f["y"] - y_top) * 1.55
+            elif f["y"] < y_bot:
+                ay += (y_bot - f["y"]) * 1.85
+            if f["z"] > z_front:
+                az -= (f["z"] - z_front) * 1.75
+            elif f["z"] < z_back:
+                az += (z_back - f["z"]) * 1.65
+
+            for ox, oy, oz, orad in obstacles:
+                dx = f["x"] - ox
+                dy = f["y"] - oy
+                dz = f["z"] - oz
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if 0.5 < dist < orad:
+                    push = (orad - dist) * 1.8 / dist
+                    ax += dx * push
+                    ay += max(0.0, dy) * push * 0.7 + 6.0
+                    az += dz * push
+
+            for j in range(n_fish):
+                if i == j:
+                    continue
+                other = fs[j]
+                sdx = f["x"] - other["x"]
+                sdy = f["y"] - other["y"]
+                sdz = f["z"] - other["z"]
+                sdist = math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+                if 0.5 < sdist < sep_r:
+                    spush = (sep_r - sdist) * 0.85 / sdist
+                    ax += sdx * spush
+                    ay += sdy * spush * 0.6
+                    az += sdz * spush
+
+            f["vx"] += ax * dt
+            f["vy"] = max(-max_vy, min(max_vy, f["vy"] + ay * dt))
+            f["vz"] += az * dt
+
+            speed = math.sqrt(f["vx"] * f["vx"] + f["vy"] * f["vy"] + f["vz"] * f["vz"])
+            min_spd = (
+                (18.0 if f["isSmall"] else 13.5)
+                if self._use_extracted
+                else (52.0 if f["isSmall"] else 34.0)
+            )
+            max_spd = (
+                (28.0 if f["isSmall"] else 23.5)
+                if self._use_extracted
+                else (78.0 if f["isSmall"] else 66.0)
+            )
+            if 0.01 < speed < min_spd:
+                scale = min_spd / speed
+                f["vx"] *= scale
+                f["vy"] *= scale
+                f["vz"] *= scale
+            elif speed > max_spd:
+                scale = max_spd / speed
+                f["vx"] *= scale
+                f["vy"] *= scale
+                f["vz"] *= scale
+
+            f["x"] += f["vx"] * dt
+            f["y"] += f["vy"] * dt
+            f["z"] += f["vz"] * dt
+
+            target_yaw = math.degrees(math.atan2(f["vx"], f["vz"]))
+            yaw_delta = (target_yaw - f["yaw"] + 180.0) % 360.0 - 180.0
+            f["yaw"] += yaw_delta * min(1.0, dt * 3.8)
+
+            horiz = max(1.0, math.hypot(f["vx"], f["vz"]))
+            target_pitch = -math.degrees(math.atan2(f["vy"], horiz))
+            f["pitch"] += (target_pitch - f["pitch"]) * min(1.0, dt * 3.5)
+            target_roll = max(-14.0, min(14.0, -yaw_delta * 0.35))
+            f["roll"] += (target_roll - f["roll"]) * min(1.0, dt * 4.5)
+
+        plume_h = 128.0 if self._use_extracted else 280.0
+        for bs in self._bubble_sim:
+            bs["h"] = (bs["h"] + (bs["speed"] * dt) / plume_h) % 1.0
+
+        self._update_camera()
+        self._pack_transforms()
+        self.frameUpdated.emit()
+
+    @Slot(float, float, float, float, bool, result=QMatrix4x4)
+    def frustumForScreen(
+        self, sx: float, sy: float, sw: float, sh: float, use_extracted: bool
+    ) -> QMatrix4x4:
+        """Compute exact asymmetric off-axis projection matrix for a screen's virtual-desktop slice."""
+        near = 15.0
+        far = 1800.0
+        fov_y = 27.0 if use_extracted else 48.0
+        base_half_h = near * math.tan(math.radians(fov_y * 0.5))
+
+        mat = QMatrix4x4()
+        safe_w = max(1.0, float(sw))
+        safe_h = max(1.0, float(sh))
+
+        if not self._is_multi_monitor:
+            half_w = base_half_h * (safe_w / safe_h)
+            mat.frustum(-half_w, half_w, -base_half_h, base_half_h, near, far)
+            return mat
+
+        full_half_h = base_half_h * (self._vh / max(1.0, self._ref_h))
+        full_half_w = full_half_h * (self._vw / max(1.0, self._vh))
+
+        u0 = (float(sx) - self._vx_min) / max(1.0, self._vw)
+        u1 = (float(sx) + safe_w - self._vx_min) / max(1.0, self._vw)
+        t0 = (float(sy) - self._vy_min) / max(1.0, self._vh)
+        t1 = (float(sy) + safe_h - self._vy_min) / max(1.0, self._vh)
+
+        left = -full_half_w + u0 * (2.0 * full_half_w)
+        right = -full_half_w + u1 * (2.0 * full_half_w)
+        top = full_half_h - t0 * (2.0 * full_half_h)
+        bottom = full_half_h - t1 * (2.0 * full_half_h)
+
+        mat.frustum(left, right, bottom, top, near, far)
+        return mat
+
+    @Slot(float, float, float, float, result="QVariantMap")
+    def horizontalSpanForScreen(
+        self, sx: float, sy: float, sw: float, sh: float
+    ) -> dict:
+        """Return normalized [offset, scale] and panoramic aspect for continuous 2D sunbeam overlay."""
+        safe_w = max(1.0, float(sw))
+        safe_h = max(1.0, float(sh))
+        if not self._is_multi_monitor:
+            return {"offset": 0.0, "scale": 1.0, "fullAspect": safe_w / safe_h}
+        u0 = (float(sx) - self._vx_min) / max(1.0, self._vw)
+        u1 = (float(sx) + safe_w - self._vx_min) / max(1.0, self._vw)
+        return {
+            "offset": u0,
+            "scale": max(0.01, u1 - u0),
+            "fullAspect": self._vw / max(1.0, self._vh),
+        }
+
+    def _get_elapsed(self) -> float:
+        return self._elapsed
+
+    def _get_is_multi_monitor(self) -> bool:
+        return self._is_multi_monitor
+
+    def _get_topology_revision(self) -> int:
+        return self._topology_revision
+
+    def _get_camera_pos(self) -> QVector3D:
+        return self._camera_pos
+
+    def _get_camera_yaw(self) -> float:
+        return self._camera_yaw
+
+    def _get_fish_transforms(self) -> list[float]:
+        return self._fish_transforms
+
+    def _get_bubble_transforms(self) -> list[float]:
+        return self._bubble_transforms
+
+    elapsed = Property(float, _get_elapsed, notify=frameUpdated)
+    isMultiMonitor = Property(bool, _get_is_multi_monitor, notify=topologyChanged)
+    topologyRevision = Property(int, _get_topology_revision, notify=topologyChanged)
+    cameraPosition = Property(QVector3D, _get_camera_pos, notify=frameUpdated)
+    cameraYaw = Property(float, _get_camera_yaw, notify=frameUpdated)
+    fishTransforms = Property("QVariantList", _get_fish_transforms, notify=frameUpdated)
+    bubbleTransforms = Property(
+        "QVariantList", _get_bubble_transforms, notify=frameUpdated
+    )
+
+
 def register_quick3d_types() -> None:
-    """Register MA3 mesh loader, asset catalog, bubble plume, and fallback 3D types."""
+    """Register MA3 mesh loader, asset catalog, bubble plume, shared world, and fallback 3D types."""
     qmlRegisterType(MA3MeshGeometry, "AquaLumbar3D", 1, 0, "MA3MeshGeometry")
     qmlRegisterType(MA3AssetCatalog, "AquaLumbar3D", 1, 0, "MA3AssetCatalog")
     qmlRegisterType(FishGeometry, "AquaLumbar3D", 1, 0, "FishGeometry")
@@ -935,3 +1663,4 @@ def register_quick3d_types() -> None:
         BubbleMistTextureData, "AquaLumbar3D", 1, 0, "BubbleMistTextureData"
     )
     qmlRegisterType(BubblePlumeCatalog, "AquaLumbar3D", 1, 0, "BubblePlumeCatalog")
+    qmlRegisterType(AquariumWorldState, "AquaLumbar3D", 1, 0, "AquariumWorldState")

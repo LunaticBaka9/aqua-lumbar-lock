@@ -8,6 +8,8 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float uTime;
     float uAspect;
+    float uSpanOffset;
+    float uSpanScale;
 };
 
 float hash21(vec2 p) {
@@ -28,10 +30,13 @@ float noise(vec2 p) {
 }
 
 void main() {
-    vec2 uv = qt_TexCoord0;
+    // Map local screen UV.x into global panoramic virtual-desktop [0, 1] space
+    float spanScale = max(uSpanScale, 0.01);
+    float aspectScale = max(uAspect / 1.6, 0.5);
+    vec2 uv = vec2(uSpanOffset + qt_TexCoord0.x * spanScale, qt_TexCoord0.y);
 
-    // Subtle upper-water volumetric sunlight shafts (keep reef & fish crisp, zero white veil)
-    float rayCoord = (uv.x - 0.16) * 1.15 - uv.y * 0.30;
+    // Continuous diagonal volumetric sunlight shafts across single or multiple displays
+    float rayCoord = (uv.x - 0.16) * (1.15 * aspectScale) - uv.y * 0.30;
     float sway = sin(uTime * 0.38) * 0.035;
 
     float r1 = pow(max(0.0, sin((rayCoord + sway) * 10.5 + uTime * 0.48) * 0.5 + 0.5), 3.6);
@@ -43,10 +48,10 @@ void main() {
     float beam = (r1 * 0.50 + r2 * 0.32 + r3 * 0.22) * verticalFade;
 
     // Gentle top water-surface ripple highlight
-    float surfWave = noise(vec2(uv.x * 11.0 + uTime * 0.58, uv.y * 16.0 - uTime * 0.30));
+    float surfWave = noise(vec2(uv.x * (11.0 * aspectScale) + uTime * 0.58, uv.y * 16.0 - uTime * 0.30));
     float surfaceGlow = smoothstep(0.18, 0.0, uv.y) * (0.25 + 0.75 * surfWave);
 
-    // Subtle deep-water edge vignette for grounded Marine Aquarium 3 depth
+    // Subtle deep-water edge vignette spanning the full panoramic virtual canvas
     vec2 centered = (uv - 0.5) * vec2(1.04, 1.12);
     float vig = smoothstep(0.48, 0.98, length(centered));
 

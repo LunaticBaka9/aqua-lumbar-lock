@@ -11,6 +11,9 @@ FocusScope {
     readonly property bool useAquariumMode: controller.multiMonitorAquarium
     readonly property bool useVideoLayer: useAquariumMode && controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool use3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "3d" && !view3DFailed
+    readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
+        ? hostWindow.targetScreen.geometry
+        : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
 
     focus: true
 
@@ -81,6 +84,13 @@ FocusScope {
                 keyGuard.view3DFailed = true
                 controller.report3DError(errorString)
             }
+        }
+
+        Binding {
+            target: aquarium3DLoader.item
+            property: "screenGeometry"
+            value: keyGuard.screenGeometry
+            when: aquarium3DLoader.status === Loader.Ready && aquarium3DLoader.item !== null
         }
     }
 

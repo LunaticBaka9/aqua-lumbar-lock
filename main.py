@@ -109,6 +109,7 @@ class PomodoroController(QObject):
         background_mode: str = "video",
         multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
+        aquarium_world: object | None = None,
         use_subprocess_worker: bool = False,
         worker_mode: bool = False,
         parent: QObject | None = None,
@@ -140,6 +141,7 @@ class PomodoroController(QObject):
         )
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
+        self._aquarium_world = aquarium_world
         self._quick3d_failed = False
         self._video_failed = False
         self._warning_dismissed = False
@@ -501,6 +503,7 @@ class PomodoroController(QObject):
             else "deep-ocean backdrop",
         )
         self._quick3d_failed = True
+        self._sync_aquarium_world()
         self.videoStateChanged.emit()
         self._update_ui()
 
@@ -668,8 +671,29 @@ class PomodoroController(QObject):
             early = exit_code != EXIT_CODE_NORMAL_COMPLETE
             self._finish_break(early=early, snoozed=False)
 
+    def _sync_aquarium_world(self) -> None:
+        if self._aquarium_world is None:
+            return
+        screens = QGuiApplication.screens()
+        rects = [
+            (
+                float(s.geometry().x()),
+                float(s.geometry().y()),
+                float(s.geometry().width()),
+                float(s.geometry().height()),
+            )
+            for s in screens
+        ]
+        self._aquarium_world.configure_topology(
+            rects, multi_monitor=self._multi_monitor_aquarium
+        )
+        self._aquarium_world.set_running(
+            self._locked and self.resolvedBackgroundMode == "3d"
+        )
+
     def _create_and_show_lock_windows(self) -> None:
         self._destroy_lock_windows()
+        self._sync_aquarium_world()
         screens = QGuiApplication.screens()
         primary = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
 
@@ -725,6 +749,8 @@ class PomodoroController(QObject):
             pass
 
     def _destroy_lock_windows(self) -> None:
+        if self._aquarium_world is not None:
+            self._aquarium_world.set_running(False)
         for win in self._lock_windows:
             try:
                 if self._is_x11:
@@ -934,14 +960,17 @@ def main() -> int:
     qmlRegisterType(AquariumVideoPlayer, "AquaLumbar", 1, 0, "AquariumVideoPlayer")
 
     quick3d_ready = supports_quick3d()
+    aquarium_world = None
     if quick3d_ready:
         try:
-            from aquarium_3d import register_quick3d_types
+            from aquarium_3d import AquariumWorldState, register_quick3d_types
 
             register_quick3d_types()
+            aquarium_world = AquariumWorldState(parent=app)
         except (ImportError, RuntimeError) as exc:
             logger.warning("Failed to initialize Qt Quick 3D types: %s", exc)
             quick3d_ready = False
+            aquarium_world = None
 
     bg_mode = (
         args.background_mode
@@ -965,11 +994,16 @@ def main() -> int:
         background_mode=bg_mode,
         multi_monitor_aquarium=multi_monitor_aquarium,
         quick3d_available=quick3d_ready,
+        aquarium_world=aquarium_world,
         use_subprocess_worker=not direct_lock,
         worker_mode=args.lock_worker,
         parent=app,
     )
     engine.rootContext().setContextProperty("controller", controller)
+    if aquarium_world is not None:
+        engine.rootContext().setContextProperty("aquariumWorld", aquarium_world)
+        app.screenAdded.connect(lambda _s: controller._sync_aquarium_world())
+        app.screenRemoved.connect(lambda _s: controller._sync_aquarium_world())
     app.aboutToQuit.connect(controller.shutdown)
     if instance_guard is not None:
         instance_guard.set_handlers(
