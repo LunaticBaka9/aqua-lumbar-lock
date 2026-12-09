@@ -43,24 +43,24 @@ void main() {
     float r2 = pow(max(0.0, sin((rayCoord - sway * 0.7) * 17.0 - uTime * 0.30 + 1.7) * 0.5 + 0.5), 4.4);
     float r3 = noise(vec2(rayCoord * 6.0 + uTime * 0.12, uv.y * 1.4));
 
-    // Concentrate light rays in the top 65% of open water so lower reef stays rich and contrasty
-    float verticalFade = smoothstep(0.68, 0.0, uv.y);
-    float beam = (r1 * 0.50 + r2 * 0.32 + r3 * 0.22) * verticalFade;
+    // Concentrate translucent sunlight shafts in the upper 62% of open water
+    float verticalFade = smoothstep(0.62, 0.0, uv.y);
+    float beam = (r1 * 0.52 + r2 * 0.30 + r3 * 0.20) * verticalFade;
 
-    // Gentle top water-surface ripple highlight
+    // Gentle sunlit water-surface shimmer along the upper edge
     float surfWave = noise(vec2(uv.x * (11.0 * aspectScale) + uTime * 0.58, uv.y * 16.0 - uTime * 0.30));
-    float surfaceGlow = smoothstep(0.18, 0.0, uv.y) * (0.25 + 0.75 * surfWave);
+    float surfaceGlow = smoothstep(0.20, 0.0, uv.y) * (0.28 + 0.72 * surfWave);
 
-    // Subtle deep-water edge vignette spanning the full panoramic virtual canvas
-    vec2 centered = (uv - 0.5) * vec2(1.04, 1.12);
-    float vig = smoothstep(0.48, 0.98, length(centered));
+    // Restrained lower-edge vignette so upper water stays luminous and airy
+    vec2 centered = (uv - 0.5) * vec2(1.02, 1.08);
+    float vig = smoothstep(0.56, 1.04, length(centered)) * (0.25 + 0.75 * uv.y);
 
-    vec3 rayColor = vec3(0.24, 0.68, 0.92) * (beam * 0.11 + surfaceGlow * 0.10);
-    vec3 vigTint = vec3(0.0, 0.02, 0.08);
+    vec3 rayColor = vec3(0.46, 0.84, 1.00) * (beam * 0.13 + surfaceGlow * 0.12);
+    vec3 vigTint = vec3(0.01, 0.05, 0.09);
 
-    float rayAlpha = clamp(beam * 0.10 + surfaceGlow * 0.09, 0.0, 0.18);
-    float vigAlpha = vig * 0.28;
-    float outAlpha = clamp(rayAlpha + vigAlpha, 0.0, 0.40);
+    float rayAlpha = clamp(beam * 0.11 + surfaceGlow * 0.10, 0.0, 0.19);
+    float vigAlpha = vig * 0.16;
+    float outAlpha = clamp(rayAlpha + vigAlpha, 0.0, 0.30);
 
     vec3 finalRgb = rayColor + vigTint * vigAlpha;
     fragColor = vec4(finalRgb * qt_Opacity, outAlpha * qt_Opacity);

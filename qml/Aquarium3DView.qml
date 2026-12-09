@@ -17,7 +17,7 @@ Item {
     readonly property var world: hasSharedWorld ? aquariumWorld : localWorld
     readonly property real elapsed: world ? world.elapsed : 0.0
 
-    // Extracted Marine Aquarium 3 asset catalog & 240-bubble aerator plume dataset
+    // Extracted Marine Aquarium 3 asset catalog & 300-bubble fine aerator plume dataset
     MA3AssetCatalog { id: ma3Catalog }
     BubblePlumeCatalog { id: bubblePlumeCatalog }
     readonly property bool useExtracted: ma3Catalog ? ma3Catalog.hasExtractedAssets : false
@@ -119,7 +119,7 @@ Item {
             }
         }
 
-        // 2. Synchronize the single global 240-bubble aerator plume from shared world state
+        // 2. Synchronize the single global 300-bubble fine aerator plume from shared world state
         var bt = world.bubbleTransforms
         var bInst = bubblePlumeInstancing.instances
         var camYaw = world.cameraYaw
@@ -162,14 +162,16 @@ Item {
         }
     }
 
-    // Authentic Marine Aquarium 3 rich cobalt-navy underwater backdrop
+    // Authentic Marine Aquarium 3 luminous cobalt-azure to deep sea-teal water backdrop
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.00; color: "#083A6E" }
-            GradientStop { position: 0.26; color: "#042754" }
-            GradientStop { position: 0.65; color: "#02183A" }
-            GradientStop { position: 1.00; color: "#010D22" }
+            GradientStop { position: 0.00; color: "#3472CE" }
+            GradientStop { position: 0.18; color: "#2B66AB" }
+            GradientStop { position: 0.36; color: "#21567D" }
+            GradientStop { position: 0.56; color: "#164454" }
+            GradientStop { position: 0.80; color: "#0D2F3A" }
+            GradientStop { position: 1.00; color: "#081C24" }
         }
     }
 
@@ -185,11 +187,11 @@ Item {
             tonemapMode: SceneEnvironment.TonemapModeFilmic
             fog: Fog {
                 enabled: true
-                color: "#021838"
+                color: "#133D50"
                 depthEnabled: true
-                depthNear: root.useExtracted ? 345 : 220
-                depthFar: root.useExtracted ? 780 : 1080
-                depthCurve: 1.45
+                depthNear: root.useExtracted ? 335 : 220
+                depthFar: root.useExtracted ? 740 : 1080
+                depthCurve: 1.35
             }
         }
 
@@ -214,19 +216,20 @@ Item {
                 : Qt.matrix4x4()
         }
 
-        // Grounded overhead aquarium sunlight with rich dark-cave shadow contrast
+        // Crisp overhead aquarium key sunlight angled slightly from above-front-left
+        // to sculpt upper elkhorn coral, fish backs, and rich under-ledge shadows
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-54, -18, 0)
-            color: "#B4E6FF"
-            brightness: root.useExtracted ? 0.86 : 1.10
-            ambientColor: root.useExtracted ? "#0E2D4C" : "#0B2948"
+            eulerRotation: Qt.vector3d(-52, -22, 0)
+            color: "#F2FAFF"
+            brightness: root.useExtracted ? 1.48 : 1.35
+            ambientColor: root.useExtracted ? "#122C42" : "#0F2940"
         }
 
-        // Subtle cool front fill light so fish scales facing the glass stay clear
+        // Gentle cool front-side aquatic fill so fish flanks & coral faces stay translucent
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-8, 16, 0)
-            color: "#5EA6D8"
-            brightness: root.useExtracted ? 0.24 : 0.22
+            eulerRotation: Qt.vector3d(-12, 26, 0)
+            color: "#7CC6EC"
+            brightness: root.useExtracted ? 0.28 : 0.24
         }
 
         // Shared animated lightplay caustics texture (extracted from LIGHTPLAY.DDS)
@@ -272,7 +275,7 @@ Item {
                         }
                         property real uTime: root.elapsed
                         property real uAlphaCutoff: 0.30
-                        property real uCausticStrength: 0.30
+                        property real uCausticStrength: 0.38
                     }
                 }
             }
@@ -310,7 +313,7 @@ Item {
                         }
                         property real uTime: root.elapsed
                         property real uAlphaCutoff: 0.30
-                        property real uCausticStrength: 0.28
+                        property real uCausticStrength: 0.34
                     }
                 }
             }
@@ -342,7 +345,7 @@ Item {
                     }
                     property real uTime: root.elapsed
                     property real uAlphaCutoff: 0.30
-                    property real uCausticStrength: 0.26
+                    property real uCausticStrength: 0.32
                 }
             }
 
@@ -480,7 +483,7 @@ Item {
                 lighting: PrincipledMaterial.NoLighting
                 cullMode: Material.NoCulling
                 alphaMode: PrincipledMaterial.Blend
-                baseColor: "#E8FAFF"
+                baseColor: "#D8F4FF"
                 baseColorMap: Texture {
                     textureData: sharedBubbleMistTextureData
                     magFilter: Texture.Linear
@@ -489,7 +492,7 @@ Item {
             }
         }
 
-        // Single global 240-bubble camera-facing vertical aerator plume at fixed world coordinates
+        // Single global 300-bubble camera-facing fine vertical aerator plume at fixed world coordinates
         Model {
             id: bubblePlumeModel
             position: root.useExtracted

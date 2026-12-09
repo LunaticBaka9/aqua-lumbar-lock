@@ -912,12 +912,12 @@ class BubbleMistQuadGeometry(QQuick3DGeometry):
         self._build()
 
     def _build(self) -> None:
-        # Spans width 24 (-12..+12) and height 128 (0..128) in local nozzle space
+        # Spans width 21 (-10.5..+10.5) and height 128 (0..128) in local nozzle space
         verts = [
-            (-12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
-            (12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
-            (12.0, 128.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
-            (-12.0, 128.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
+            (-10.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            (10.5, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+            (10.5, 128.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            (-10.5, 128.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
         ]
         indices = [0, 1, 2, 0, 2, 3]
         _upload_mesh(self, verts, indices)
@@ -926,7 +926,7 @@ class BubbleMistQuadGeometry(QQuick3DGeometry):
 
 
 class BubbleTextureData(QQuick3DTextureData):
-    """Procedural 64x64 RGBA8 high-contrast glossy glass bubble sprite texture."""
+    """Procedural 64x64 RGBA8 soft-edged translucent glass bubble sprite texture."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -946,26 +946,31 @@ class BubbleTextureData(QQuick3DTextureData):
                     idx += 4
                     continue
 
-                edge = max(0.0, min(1.0, (1.0 - r) / 0.14))
-                rim = max(0.0, min(1.0, (r - 0.50) / 0.40)) ** 1.85
-                d_spec = math.hypot(nx + 0.32, ny - 0.34)
-                spec = math.exp(-((d_spec / 0.21) ** 2.0))
-                d_pin = math.hypot(nx + 0.34, ny - 0.36)
-                pin = math.exp(-((d_pin / 0.09) ** 2.0))
-                d_ref = math.hypot(nx - 0.24, ny + 0.32)
-                refract = math.exp(-((d_ref / 0.30) ** 2.0)) * 0.45
+                # Smoothstep outer feathering prevents harsh dark/white rings on small bubbles
+                t_edge = max(0.0, min(1.0, (1.0 - r) / 0.26))
+                edge = t_edge * t_edge * (3.0 - 2.0 * t_edge)
 
-                # Luminous cyan-white glass bubble that pops crisply against cobalt water
+                # Soft curved glass rim + diffused overhead specular catchlight
+                rim = max(0.0, min(1.0, (r - 0.44) / 0.44)) ** 2.10
+                d_spec = math.hypot(nx + 0.30, ny - 0.32)
+                spec = math.exp(-((d_spec / 0.26) ** 2.0))
+                d_pin = math.hypot(nx + 0.32, ny - 0.34)
+                pin = math.exp(-((d_pin / 0.11) ** 2.0))
+                d_ref = math.hypot(nx - 0.22, ny + 0.30)
+                refract = math.exp(-((d_ref / 0.34) ** 2.0)) * 0.32
+
+                # Soft sky-aqua translucent bead that blends organically into bright water
                 lum_r = min(
-                    1.0, 0.55 + 0.40 * rim + 0.50 * spec + 0.35 * pin + 0.22 * refract
+                    1.0, 0.62 + 0.26 * rim + 0.36 * spec + 0.24 * pin + 0.14 * refract
                 )
                 lum_g = min(
-                    1.0, 0.84 + 0.16 * rim + 0.20 * spec + 0.20 * pin + 0.14 * refract
+                    1.0, 0.86 + 0.12 * rim + 0.16 * spec + 0.14 * pin + 0.10 * refract
                 )
                 lum_b = 1.0
                 alpha = min(
                     1.0,
-                    (0.20 + 0.72 * rim + 0.92 * spec + 0.28 * refract) * edge,
+                    (0.11 + 0.42 * rim + 0.66 * spec + 0.24 * pin + 0.18 * refract)
+                    * edge,
                 )
 
                 buf[idx] = int(lum_r * 255)
@@ -994,15 +999,15 @@ class BubbleMistTextureData(QQuick3DTextureData):
         for py in range(h):
             # v = 0 at nozzle bottom, v = 1 at water surface top
             v = (py + 0.5) / h
-            # Inverted-cone sigma grows smoothly from tight jet (0.12) to soft upper plume (0.44)
-            sigma = 0.12 + 0.32 * (v**0.82)
-            # Soft emergence at bottom rock crevice
-            v_env = min(1.0, v / 0.08) * (1.0 - 0.18 * v)
+            # Inverted-cone sigma grows smoothly from tight jet (0.10) to airy upper plume (0.38)
+            sigma = 0.10 + 0.28 * (v**0.82)
+            # Soft emergence at bottom rock crevice, tapering smoothly near the bright surface
+            v_env = min(1.0, v / 0.08) * (1.0 - 0.34 * v)
             for px in range(w):
                 u = ((px + 0.5) / w) * 2.0 - 1.0
                 gauss = math.exp(-0.5 * ((u / sigma) ** 2.0))
-                alpha = min(1.0, gauss * v_env * 0.20)
-                buf[idx] = 178
+                alpha = min(1.0, gauss * v_env * 0.12)
+                buf[idx] = 186
                 buf[idx + 1] = 232
                 buf[idx + 2] = 255
                 buf[idx + 3] = int(alpha * 255)
@@ -1015,49 +1020,49 @@ class BubbleMistTextureData(QQuick3DTextureData):
 
 
 class BubblePlumeCatalog(QObject):
-    """Deterministic 240-bubble aerator plume dataset for QQuick3DInstancing."""
+    """Deterministic 300-bubble fine aerator plume dataset for QQuick3DInstancing."""
 
     instancesChanged = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self._instances = self._generate_instances(240)
+        self._instances = self._generate_instances(300)
 
     @staticmethod
     def _generate_instances(count: int) -> list[dict]:
         rng = random.Random(20090324)
         items: list[dict] = []
         for i in range(count):
-            # Evenly stratified vertical phases so the jet has zero gaps
+            # Evenly stratified vertical phases so the fine bubble column stays continuous
             phase = (i / count + rng.uniform(-0.35, 0.35) / count) % 1.0
             angle = rng.uniform(0.0, math.tau)
-            wobble_freq = rng.uniform(2.2, 5.6)
+            wobble_freq = rng.uniform(2.2, 5.8)
             tier_roll = rng.random()
 
-            if tier_roll < 0.60:
-                # Fine aerated micro-bubbles clustered tightly along the central jet
-                radius = rng.uniform(0.36, 0.62)
-                speed = rng.uniform(24.0, 36.0)
-                radial_frac = rng.random() ** 1.30
-                wobble_amp = rng.uniform(0.35, 0.80)
-                alpha = rng.uniform(0.46, 0.68)
-                tint = (0.76, 0.94, 1.0)
-            elif tier_roll < 0.88:
-                # Crisp sparkling small bubbles
-                radius = rng.uniform(0.62, 0.94)
-                speed = rng.uniform(32.0, 44.0)
-                radial_frac = rng.random() ** 0.95
-                wobble_amp = rng.uniform(0.55, 1.15)
-                alpha = rng.uniform(0.72, 0.88)
-                tint = (0.88, 0.98, 1.0)
+            if tier_roll < 0.70:
+                # Abundant fine aerated micro-bubbles clustered densely along the central stream
+                radius = rng.uniform(0.20, 0.40)
+                speed = rng.uniform(24.0, 35.0)
+                radial_frac = rng.random() ** 1.45
+                wobble_amp = rng.uniform(0.30, 0.70)
+                alpha = rng.uniform(0.34, 0.56)
+                tint = (0.80, 0.94, 1.0)
+            elif tier_roll < 0.94:
+                # Delicate small shimmering bubbles weaving through the mid-column
+                radius = rng.uniform(0.40, 0.64)
+                speed = rng.uniform(31.0, 43.0)
+                radial_frac = rng.random() ** 1.05
+                wobble_amp = rng.uniform(0.48, 0.98)
+                alpha = rng.uniform(0.52, 0.72)
+                tint = (0.88, 0.97, 1.0)
             else:
-                # Bright medium glossy highlight bubbles rising faster via buoyancy
-                radius = rng.uniform(0.96, 1.36)
-                speed = rng.uniform(38.0, 52.0)
-                radial_frac = rng.random() ** 0.78
-                wobble_amp = rng.uniform(0.75, 1.45)
-                alpha = rng.uniform(0.88, 0.98)
-                tint = (1.0, 1.0, 1.0)
+                # Occasional soft translucent medium bubbles rising faster via buoyancy
+                radius = rng.uniform(0.64, 0.88)
+                speed = rng.uniform(38.0, 50.0)
+                radial_frac = rng.random() ** 0.85
+                wobble_amp = rng.uniform(0.65, 1.25)
+                alpha = rng.uniform(0.64, 0.82)
+                tint = (0.95, 0.99, 1.0)
 
             items.append(
                 {
@@ -1415,18 +1420,18 @@ class AquariumWorldState(QObject):
         self._fish_transforms = f_flat
 
         plume_h = 128.0 if self._use_extracted else 280.0
-        base_r = 1.6 if self._use_extracted else 4.0
-        top_r = 9.5 if self._use_extracted else 22.0
-        sz_scale = 1.0 if self._use_extracted else 2.0
+        base_r = 1.4 if self._use_extracted else 3.6
+        top_r = 8.4 if self._use_extracted else 20.0
+        sz_scale = 1.0 if self._use_extracted else 1.85
         t = self._elapsed
 
         b_flat: list[float] = []
         for bs in self._bubble_sim:
             h = bs["h"]
-            cone_r = base_r + (top_r - base_r) * (h**0.80)
+            cone_r = base_r + (top_r - base_r) * (h**0.82)
             rad_dist = bs["radialFrac"] * cone_r
             ang = bs["angle"] + h * 1.15
-            sway_scale = 0.35 + 0.90 * h
+            sway_scale = 0.30 + 0.85 * h
             wob_x = (
                 math.sin(t * bs["wobbleFreq"] + bs["angle"] * 3.1 + h * 7.0)
                 * bs["wobbleAmp"]
@@ -1438,7 +1443,7 @@ class AquariumWorldState(QObject):
                 * sway_scale
                 * 0.6
             )
-            sc = bs["radius"] * sz_scale * (0.85 + 0.25 * h)
+            sc = bs["radius"] * sz_scale * (0.86 + 0.18 * h)
             b_flat.extend(
                 (
                     math.cos(ang) * rad_dist + wob_x,
