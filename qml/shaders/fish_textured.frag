@@ -1,6 +1,42 @@
+// Lightweight 4x shader-level anisotropic sampling with negative mipmap LOD bias
+// so turning fish stripes and delicate fin edges stay sharp at oblique angles.
+vec4 sampleAniso4(sampler2D texMap, vec2 uv, float lodBiasScale)
+{
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    float lx = length(dx);
+    float ly = length(dy);
+    float lMax = max(lx, ly);
+    float lMin = min(lx, ly);
+
+    if (lMax <= lMin * 1.25 || lMax < 1e-6) {
+        return textureGrad(texMap, uv, dx * lodBiasScale, dy * lodBiasScale);
+    }
+
+    float aniso = min(lMax / max(lMin, 1e-6), 4.0);
+    vec2 majorAxis = (lx >= ly) ? dx : dy;
+    float gradScale = (1.0 / aniso) * lodBiasScale;
+    vec2 gdx = dx * gradScale;
+    vec2 gdy = dy * gradScale;
+
+    vec4 s0 = textureGrad(texMap, uv - majorAxis * 0.375, gdx, gdy);
+    vec4 s1 = textureGrad(texMap, uv - majorAxis * 0.125, gdx, gdy);
+    vec4 s2 = textureGrad(texMap, uv + majorAxis * 0.125, gdx, gdy);
+    vec4 s3 = textureGrad(texMap, uv + majorAxis * 0.375, gdx, gdy);
+
+    // Alpha-weighted RGB average prevents transparent padding from bleeding dark fringes
+    float w0 = s0.a + 1e-4;
+    float w1 = s1.a + 1e-4;
+    float w2 = s2.a + 1e-4;
+    float w3 = s3.a + 1e-4;
+    vec3 rgb = (s0.rgb * w0 + s1.rgb * w1 + s2.rgb * w2 + s3.rgb * w3) / (w0 + w1 + w2 + w3);
+    float a = 0.25 * (s0.a + s1.a + s2.a + s3.a);
+    return vec4(rgb, a);
+}
+
 void MAIN()
 {
-    vec4 tex = texture(uBaseMap, UV0);
+    vec4 tex = sampleAniso4(uBaseMap, UV0, 0.70);
     // Keep delicate semi-transparent fin edges intact while trimming transparent cutout padding
     if (tex.a < 0.18) {
         discard;

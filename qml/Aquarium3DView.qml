@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick3D
 import AquaLumbar3D 1.0
 
@@ -7,9 +8,20 @@ Item {
 
     signal renderError(string errorString)
 
-    // Logical screen rectangle in virtual desktop space (injected from hostWindow.targetScreen.geometry)
+    // Logical screen rectangle & native devicePixelRatio (injected from hostWindow.targetScreen)
     property rect screenGeometry: Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
+    property real screenDevicePixelRatio: 0.0
     property bool rhiChecked: false
+
+    // Strict 1.0x native physical-pixel DPR (no >1.0x SSAA supersampling to bound VRAM)
+    readonly property real effectiveDpr: Math.max(
+        1.0,
+        screenDevicePixelRatio > 0
+            ? screenDevicePixelRatio
+            : ((Window.window && Window.window.devicePixelRatio > 0)
+                ? Window.window.devicePixelRatio
+                : (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1.0))
+    )
 
     // Shared multi-screen 3D world state (falls back to localWorld in standalone tests)
     AquariumWorldState { id: localWorld }
@@ -175,22 +187,28 @@ Item {
         }
     }
 
-    // Main 3D Aquarium Viewport
+    // Main 3D Aquarium Viewport — exact 1:1 native physical-pixel FBO (no 1x upscale blur, no SSAA bloat)
     View3D {
         id: view3d
         anchors.fill: parent
+        renderMode: View3D.Offscreen
+        explicitTextureWidth: Math.max(1, Math.round(width * root.effectiveDpr))
+        explicitTextureHeight: Math.max(1, Math.round(height * root.effectiveDpr))
 
         environment: SceneEnvironment {
             backgroundMode: SceneEnvironment.Transparent
+            // Lightweight 2x MSAA (Medium) for crisp fin/coral edges without temporal smear or extra history FBO
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: SceneEnvironment.Medium
+            temporalAAEnabled: false
+            aoEnabled: false
             tonemapMode: SceneEnvironment.TonemapModeFilmic
             fog: Fog {
                 enabled: true
                 color: "#133D50"
                 depthEnabled: true
-                depthNear: root.useExtracted ? 335 : 220
-                depthFar: root.useExtracted ? 740 : 1080
+                depthNear: root.useExtracted ? (root.isMultiMonitor ? 360 : 335) : 220
+                depthFar: root.useExtracted ? (root.isMultiMonitor ? 770 : 740) : 1080
                 depthCurve: 1.35
             }
         }
@@ -239,6 +257,8 @@ Item {
             tilingModeHorizontal: Texture.Repeat
             tilingModeVertical: Texture.Repeat
             generateMipmaps: true
+            minFilter: Texture.Linear
+            magFilter: Texture.Linear
             mipFilter: Texture.Linear
         }
 
@@ -266,6 +286,8 @@ Item {
                             texture: Texture {
                                 source: reefPart.modelData.textureUrl
                                 generateMipmaps: true
+                                minFilter: Texture.Linear
+                                magFilter: Texture.Linear
                                 mipFilter: Texture.Linear
                             }
                         }
@@ -305,6 +327,8 @@ Item {
                             texture: Texture {
                                 source: wingPart.modelData.textureUrl
                                 generateMipmaps: true
+                                minFilter: Texture.Linear
+                                magFilter: Texture.Linear
                                 mipFilter: Texture.Linear
                             }
                         }
@@ -338,6 +362,8 @@ Item {
                         texture: Texture {
                             source: ma3Catalog && ma3Catalog.starfish.available ? ma3Catalog.starfish.textureUrl : ""
                             generateMipmaps: true
+                            minFilter: Texture.Linear
+                            magFilter: Texture.Linear
                             mipFilter: Texture.Linear
                         }
                     }
@@ -377,6 +403,8 @@ Item {
                             texture: Texture {
                                 source: ma3FishModel.modelData.textureUrl
                                 generateMipmaps: true
+                                minFilter: Texture.Linear
+                                magFilter: Texture.Linear
                                 mipFilter: Texture.Linear
                             }
                         }

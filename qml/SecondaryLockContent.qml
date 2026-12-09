@@ -14,6 +14,9 @@ FocusScope {
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
+    readonly property real screenDevicePixelRatio: (hostWindow && hostWindow.targetScreen && hostWindow.targetScreen.devicePixelRatio > 0)
+        ? hostWindow.targetScreen.devicePixelRatio
+        : ((hostWindow && hostWindow.devicePixelRatio > 0) ? hostWindow.devicePixelRatio : 1.0)
 
     focus: true
 
@@ -90,6 +93,13 @@ FocusScope {
             target: aquarium3DLoader.item
             property: "screenGeometry"
             value: keyGuard.screenGeometry
+            when: aquarium3DLoader.status === Loader.Ready && aquarium3DLoader.item !== null
+        }
+
+        Binding {
+            target: aquarium3DLoader.item
+            property: "screenDevicePixelRatio"
+            value: keyGuard.screenDevicePixelRatio
             when: aquarium3DLoader.status === Loader.Ready && aquarium3DLoader.item !== null
         }
     }

@@ -1334,9 +1334,11 @@ class AquariumWorldState(QObject):
             self._ref_h = max(r[3] for r in valid)
             self._is_multi_monitor = True
 
-            # Derive panoramic horizontal swimming span from total virtual aspect ratio
-            fov_y = 27.0 if self._use_extracted else 48.0
-            cam_z = 248.0 if self._use_extracted else 345.0
+            # Derive panoramic horizontal swimming span from total virtual aspect ratio.
+            # Pull panoramic camera slightly farther back (Z=274, fov_y=25 deg) to keep
+            # identical vertical framing while reducing edge magnification on low-res props.
+            fov_y = 25.0 if self._use_extracted else 46.0
+            cam_z = 274.0 if self._use_extracted else 365.0
             half_h_at_zero = (
                 cam_z
                 * math.tan(math.radians(fov_y * 0.5))
@@ -1439,10 +1441,11 @@ class AquariumWorldState(QObject):
         t = self._elapsed
         if self._use_extracted:
             if self._is_multi_monitor:
-                # Pure coplanar horizontal drift (yaw=0) preserves pixel-exact off-axis seam alignment
+                # Pure coplanar horizontal drift (yaw=0) preserves pixel-exact off-axis seam alignment;
+                # slightly deeper camera Z (274) avoids over-magnifying foreground textures across wide displays
                 pan_x = math.sin(t * 0.065) * 24.0
                 bob_y = 20.0 + math.cos(t * 0.12) * 1.2
-                self._camera_pos = QVector3D(pan_x, bob_y, 248.0)
+                self._camera_pos = QVector3D(pan_x, bob_y, 274.0)
                 self._camera_yaw = 0.0
             else:
                 pan_x = math.sin(t * 0.085) * 38.0
@@ -1452,7 +1455,9 @@ class AquariumWorldState(QObject):
         else:
             pan_x = math.sin(t * 0.14) * (10.0 if self._is_multi_monitor else 14.0)
             bob_y = 14.0 + math.cos(t * 0.18) * 3.0
-            self._camera_pos = QVector3D(pan_x, bob_y, 345.0)
+            self._camera_pos = QVector3D(
+                pan_x, bob_y, 365.0 if self._is_multi_monitor else 345.0
+            )
             self._camera_yaw = (
                 0.0 if self._is_multi_monitor else math.sin(t * 0.10) * 1.4
             )
@@ -1617,9 +1622,13 @@ class AquariumWorldState(QObject):
         self, sx: float, sy: float, sw: float, sh: float, use_extracted: bool
     ) -> QMatrix4x4:
         """Compute exact asymmetric off-axis projection matrix for a screen's virtual-desktop slice."""
-        near = 15.0
-        far = 1800.0
-        fov_y = 27.0 if use_extracted else 48.0
+        # Tighter [near, far] range improves depth-buffer precision on overlapping corals & fins
+        near = 40.0 if use_extracted else 15.0
+        far = 900.0 if use_extracted else 1800.0
+        if use_extracted:
+            fov_y = 25.0 if self._is_multi_monitor else 27.0
+        else:
+            fov_y = 46.0 if self._is_multi_monitor else 48.0
         base_half_h = near * math.tan(math.radians(fov_y * 0.5))
 
         mat = QMatrix4x4()
