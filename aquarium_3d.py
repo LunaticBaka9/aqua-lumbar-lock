@@ -248,6 +248,44 @@ _PANORAMA_WING_PLACEMENTS: tuple[
     ("fingercoral", 195.0, 0.0, -4.0, 1.0, 1.0, 1.0),
 )
 
+# Per-prop linear albedo & caustic weighting so pale corals/sand never turn chalky white
+# while dark rocks, crevices, elkhorn, anemones, and clams keep rich MA3 color depth.
+# Format: prop_name -> (albedo_gain, caustic_scale)
+_REEF_PROP_TUNING: dict[str, tuple[float, float]] = {
+    # Pale/high-value corals: restrain highlight lift so sculptural folds stay clear
+    "whitecoral": (0.84, 0.60),
+    "elephantear6": (0.84, 0.62),
+    "jellyblob": (0.86, 0.65),
+    "transluccoral": (0.88, 0.68),
+    # Foreground & top coral-gravel bed: crisp warm pebbles with lively dappled caustics
+    "floor15top": (0.88, 1.05),
+    "floorfront": (0.88, 0.95),
+    # Rocks & cave recesses: deep sculptural contrast with restrained dappled caustics
+    "cave": (0.96, 0.85),
+    "caveback": (0.94, 0.70),
+    "cavefloor": (0.94, 0.85),
+    "elkrock": (0.96, 0.82),
+    "rockright": (0.96, 0.82),
+    "rockrightcap": (0.94, 0.80),
+    "distance": (0.92, 0.75),
+    "barnacles": (0.94, 0.80),
+    # Vivid centerpiece corals, anemones, sea fans & giant clam
+    "elkhorn": (1.06, 0.78),
+    "anemone": (1.04, 0.78),
+    "touchmenot": (1.00, 0.78),
+    "greencarpet3": (1.04, 0.82),
+    "greencarpetrockt": (0.98, 0.80),
+    "greenleather": (1.00, 0.80),
+    "clam1": (1.06, 0.82),
+    "gorgonia": (1.04, 0.75),
+    "seafan2": (1.02, 0.75),
+    "fingercoral": (1.04, 0.78),
+    "fingercoralsurround": (0.98, 0.78),
+    "midmushroomsfront": (1.02, 0.80),
+    "midmushroomsrear": (0.98, 0.75),
+    "featherduster": (1.02, 0.78),
+}
+
 
 def _normalize(x: float, y: float, z: float) -> tuple[float, float, float]:
     length = math.sqrt(x * x + y * y + z * z)
@@ -456,12 +494,16 @@ class MA3AssetCatalog(QObject):
             tex_path = base_dir / tex_rel if tex_rel else Path()
             if not mesh_path.is_file() or not tex_path.is_file():
                 continue
+            prop_name = str(entry.get("prop", ""))
+            albedo_gain, caustic_scale = _REEF_PROP_TUNING.get(prop_name, (0.96, 0.80))
             tank_items.append(
                 {
-                    "prop": str(entry.get("prop", "")),
+                    "prop": prop_name,
                     "meshPath": str(mesh_path.resolve()),
                     "textureUrl": self._file_url(tex_path),
                     "alphaCutout": bool(entry.get("alpha_cutout", True)),
+                    "albedoGain": albedo_gain,
+                    "causticScale": caustic_scale,
                 }
             )
 
@@ -533,6 +575,8 @@ class MA3AssetCatalog(QObject):
                         "meshPath": src["meshPath"],
                         "textureUrl": src["textureUrl"],
                         "alphaCutout": src["alphaCutout"],
+                        "albedoGain": src["albedoGain"],
+                        "causticScale": src["causticScale"],
                         "px": ox,
                         "py": oy,
                         "pz": oz,

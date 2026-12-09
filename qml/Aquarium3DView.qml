@@ -221,15 +221,15 @@ Item {
         DirectionalLight {
             eulerRotation: Qt.vector3d(-52, -22, 0)
             color: "#F2FAFF"
-            brightness: root.useExtracted ? 1.48 : 1.35
-            ambientColor: root.useExtracted ? "#122C42" : "#0F2940"
+            brightness: root.useExtracted ? 1.38 : 1.35
+            ambientColor: root.useExtracted ? "#0D2438" : "#0F2940"
         }
 
-        // Gentle cool front-side aquatic fill so fish flanks & coral faces stay translucent
+        // Gentle cool front-side aquatic fill so fish flanks & coral faces stay clear
         DirectionalLight {
             eulerRotation: Qt.vector3d(-12, 26, 0)
             color: "#7CC6EC"
-            brightness: root.useExtracted ? 0.28 : 0.24
+            brightness: root.useExtracted ? 0.24 : 0.24
         }
 
         // Shared animated lightplay caustics texture (extracted from LIGHTPLAY.DDS)
@@ -275,7 +275,8 @@ Item {
                         }
                         property real uTime: root.elapsed
                         property real uAlphaCutoff: 0.30
-                        property real uCausticStrength: 0.38
+                        property real uAlbedoGain: reefPart.modelData.albedoGain
+                        property real uCausticStrength: 0.34 * reefPart.modelData.causticScale
                     }
                 }
             }
@@ -313,7 +314,8 @@ Item {
                         }
                         property real uTime: root.elapsed
                         property real uAlphaCutoff: 0.30
-                        property real uCausticStrength: 0.34
+                        property real uAlbedoGain: wingPart.modelData.albedoGain
+                        property real uCausticStrength: 0.30 * wingPart.modelData.causticScale
                     }
                 }
             }
@@ -345,7 +347,8 @@ Item {
                     }
                     property real uTime: root.elapsed
                     property real uAlphaCutoff: 0.30
-                    property real uCausticStrength: 0.32
+                    property real uAlbedoGain: 0.96
+                    property real uCausticStrength: 0.26
                 }
             }
 
