@@ -177,6 +177,20 @@ class KdeScreenSaverBridge(QObject):
             logger.warning("ScreenSaver GetActive failed: %s", exc)
         return False
 
+    def sync_active(self) -> bool:
+        """Re-query desktop lock status and synchronize internal state if changed."""
+        if not self._available:
+            return self._system_locked
+        state = self.query_active()
+        if state != self._system_locked:
+            self._system_locked = state
+            logger.info(
+                "Synchronized ScreenSaver state on desktop interaction: %s",
+                "LOCKED" if state else "UNLOCKED",
+            )
+            self.activeChanged.emit(state)
+        return self._system_locked
+
     @Slot(bool)
     def _on_dbus_active_changed(self, active: bool) -> None:
         state = bool(active)

@@ -329,7 +329,22 @@ class PomodoroController(QObject):
     # ---- Slots & Actions ----
 
     @Slot()
+    def ensureActiveGuarding(self) -> None:
+        """Ensure focus countdown is actively guarding when the app is opened."""
+        if self._locked:
+            return
+        if self._system_locked and self._screensaver_bridge is not None:
+            self._screensaver_bridge.sync_active()
+        if self._paused:
+            self._paused = False
+            self._sync_balloon()
+            self.stateChanged.emit()
+            self._update_ui()
+            logger.info("Switched state to active guarding upon opening.")
+
+    @Slot()
     def showControlPanel(self) -> None:
+        self.ensureActiveGuarding()
         if self.control_panel is not None:
             self.control_panel.setWindowState(
                 (self.control_panel.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -1091,9 +1106,10 @@ def main() -> int:
         panel.forcedLockRequested.connect(controller.lockNow)
         panel.quitRequested.connect(lambda: (not controller.locked) and app.quit())
         controller.control_panel = panel
+        controller.ensureActiveGuarding()
         controller._update_ui()
         if not args.minimized and not args.lock_now and not args.instant_lock:
-            panel.show()
+            controller.showControlPanel()
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
