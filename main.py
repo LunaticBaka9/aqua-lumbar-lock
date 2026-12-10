@@ -343,6 +343,24 @@ class PomodoroController(QObject):
             logger.info("Switched state to active guarding upon opening.")
 
     @Slot()
+    def onAppRelaunched(self) -> None:
+        """Reset focus countdown and resume active guarding when the app is relaunched."""
+        if not self._locked:
+            if self._system_locked and self._screensaver_bridge is not None:
+                self._screensaver_bridge.sync_active()
+            self._paused = False
+            self._warning_dismissed = False
+            self._remaining_seconds = self.focus_seconds
+            self._sync_balloon()
+            self.stateChanged.emit()
+            self._update_ui()
+            logger.info(
+                "App relaunched; reset focus countdown to %ds and resumed guarding.",
+                self.focus_seconds,
+            )
+        self.showControlPanel()
+
+    @Slot()
     def showControlPanel(self) -> None:
         self.ensureActiveGuarding()
         if self.control_panel is not None:
@@ -1079,7 +1097,7 @@ def main() -> int:
     app.aboutToQuit.connect(controller.shutdown)
     if instance_guard is not None:
         instance_guard.set_handlers(
-            on_show_panel=controller.showControlPanel,
+            on_show_panel=controller.onAppRelaunched,
             on_lock_now=controller.lockNow,
             on_instant_lock=controller.lockInstantNow,
         )
