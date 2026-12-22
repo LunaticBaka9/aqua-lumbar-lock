@@ -8,6 +8,7 @@ FocusScope {
     property bool videoFailed: false
     property bool view3DFailed: false
     property bool hudVisible: true
+    property bool hudAutoRestoredForUnlock: false
 
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool use3DLayer: controller.resolvedBackgroundMode === "3d" && !view3DFailed
@@ -35,6 +36,10 @@ FocusScope {
         function onStateChanged() {
             if (!controller.locked) {
                 keyGuard.hudVisible = true
+                keyGuard.hudAutoRestoredForUnlock = false
+            } else if (controller.breakReadyToUnlock && !keyGuard.hudAutoRestoredForUnlock) {
+                keyGuard.hudVisible = true
+                keyGuard.hudAutoRestoredForUnlock = true
             }
         }
     }
@@ -177,7 +182,9 @@ FocusScope {
                     ? (keyGuard.hudVisible
                         ? "立马锁屏模式 · 点击空白退出 · 右上角 × 或 H/Tab 隐藏浮窗"
                         : "立马锁屏模式 · 点击空白退出 · 双击此处或按 H/Tab 唤出浮窗")
-                    : ("护腰休息中 · 剩余 " + controller.remainingText + " · 双击此处或按 H/Tab 唤出浮窗")
+                    : (controller.breakReadyToUnlock
+                        ? "护腰休息已完成 · 双击此处或按 H/Tab 唤出面板解除锁屏"
+                        : ("护腰休息中 · 剩余 " + controller.breakTimeText + " · 双击此处或按 H/Tab 唤出浮窗"))
                 color: "#1A2540"
                 font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                 font.pixelSize: 13
@@ -313,7 +320,9 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     text: controller.instantMode
                         ? "Aqua Lumbar · 立马锁屏模式"
-                        : "Aqua Lumbar · 强制护腰休息"
+                        : (controller.breakReadyToUnlock
+                            ? "Aqua Lumbar · 休息已完成，可解除锁屏"
+                            : "Aqua Lumbar · 强制护腰休息")
                     color: "#FFFFFF"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 13
@@ -445,8 +454,10 @@ FocusScope {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: controller.instantMode
                             ? "即时锁屏展示中 · 点击即可解除"
-                            : "距离本次强制护腰休息结束"
-                        color: controller.instantMode ? "#0B6623" : "#49473E"
+                            : (controller.breakReadyToUnlock
+                                ? "本次护腰休息已完成 · 请点击下方按钮解除锁屏"
+                                : "距离本次强制护腰休息结束")
+                        color: (controller.instantMode || controller.breakReadyToUnlock) ? "#0B6623" : "#49473E"
                         font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                         font.pixelSize: 12
                     }
@@ -454,7 +465,7 @@ FocusScope {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: controller.instantMode ? controller.clockTimeText : controller.breakTimeText
-                        color: "#003399"
+                        color: controller.breakReadyToUnlock ? "#0B6623" : "#003399"
                         font.family: "Consolas, DejaVu Sans Mono, monospace"
                         font.pixelSize: 38
                         font.bold: true
@@ -661,10 +672,10 @@ FocusScope {
                 }
             }
 
-            // 5. Snooze 5 minutes buffer button (only in forced lock mode)
+            // 5. Snooze 5 minutes buffer button (only while forced break countdown is running)
             Rectangle {
                 id: snoozeLockBtn
-                visible: !controller.instantMode
+                visible: !controller.instantMode && !controller.breakReadyToUnlock
                 width: parent.width
                 height: 36
                 radius: 5
@@ -704,7 +715,8 @@ FocusScope {
 
             // 6. Skeuomorphic XP 3D Action Button
             //    - Instant Mode: single click exit
-            //    - Forced Mode: 20 rapid clicks emergency unlock
+            //    - Break Countdown Completed: single click "解除锁屏" to end lock & start next cycle
+            //    - Forced Mode (counting down): 20 rapid clicks emergency unlock
             Rectangle {
                 id: escapeBtn
                 width: parent.width
@@ -712,14 +724,16 @@ FocusScope {
                 radius: 5
                 border.color: escapeMouse.containsMouse
                     ? "#E6971E"
-                    : (controller.instantMode ? "#1E6B28" : (controller.escapeClicks > 0 ? "#B83B28" : "#003C74"))
+                    : ((controller.instantMode || controller.breakReadyToUnlock)
+                        ? "#1E6B28"
+                        : (controller.escapeClicks > 0 ? "#B83B28" : "#003C74"))
                 border.width: 1.5
                 gradient: Gradient {
                     GradientStop {
                         position: 0.0
                         color: escapeMouse.pressed
                             ? "#D4CFC0"
-                            : (controller.instantMode
+                            : ((controller.instantMode || controller.breakReadyToUnlock)
                                 ? "#E6FFE8"
                                 : (controller.escapeClicks > 0 ? "#FFE8E2" : "#FFFFFF"))
                     }
@@ -727,7 +741,7 @@ FocusScope {
                         position: 0.48
                         color: escapeMouse.pressed
                             ? "#E2DFD0"
-                            : (controller.instantMode
+                            : ((controller.instantMode || controller.breakReadyToUnlock)
                                 ? "#BEEAC4"
                                 : (controller.escapeClicks > 0 ? "#FFD1C7" : "#ECE9D8"))
                     }
@@ -735,7 +749,7 @@ FocusScope {
                         position: 1.0
                         color: escapeMouse.pressed
                             ? "#EDEAE0"
-                            : (controller.instantMode
+                            : ((controller.instantMode || controller.breakReadyToUnlock)
                                 ? "#92D69B"
                                 : (controller.escapeClicks > 0 ? "#F5B8AA" : "#CFCAB6"))
                     }
@@ -760,17 +774,19 @@ FocusScope {
                     radius: 1.5
                     width: Math.max(0, (parent.width - 6) * (controller.escapeClicks / 20.0))
                     color: "#D9361E"
-                    visible: !controller.instantMode && controller.escapeClicks > 0
+                    visible: !controller.instantMode && !controller.breakReadyToUnlock && controller.escapeClicks > 0
                 }
 
                 Text {
                     anchors.centerIn: parent
                     text: controller.instantMode
                         ? "退出立马锁屏 (点击此处或屏幕任意位置)"
-                        : (controller.escapeClicks > 0
-                            ? ("继续快速连击解锁！还剩 " + (20 - controller.escapeClicks) + " 次")
-                            : "紧急逃生解锁 (需连续快击 20 次)")
-                    color: controller.instantMode
+                        : (controller.breakReadyToUnlock
+                            ? "解除锁屏 (开始下一轮护腰守护)"
+                            : (controller.escapeClicks > 0
+                                ? ("继续快速连击解锁！还剩 " + (20 - controller.escapeClicks) + " 次")
+                                : "紧急逃生解锁 (需连续快击 20 次)"))
+                    color: (controller.instantMode || controller.breakReadyToUnlock)
                         ? "#0C4A17"
                         : (controller.escapeClicks > 0 ? "#9C1E0C" : "#111111")
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
@@ -785,6 +801,8 @@ FocusScope {
                     onClicked: {
                         if (controller.instantMode) {
                             controller.exitInstantLock()
+                        } else if (controller.breakReadyToUnlock) {
+                            controller.unlockCompletedBreak()
                         } else {
                             controller.registerEscapeClick()
                             keyGuard.forceActiveFocus()

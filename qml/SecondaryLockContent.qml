@@ -285,7 +285,9 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 12
-                    text: controller.instantMode ? "即时锁屏状态" : "护腰休息倒计时"
+                    text: controller.instantMode
+                        ? "即时锁屏状态"
+                        : (controller.breakReadyToUnlock ? "护腰休息已完成" : "护腰休息倒计时")
                     color: "#FFFFFF"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 13
@@ -323,8 +325,12 @@ FocusScope {
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: controller.instantMode ? "CURRENT TIME · 立马锁屏" : "REMAINING BREAK TIME"
-                            color: "#57544B"
+                            text: controller.instantMode
+                                ? "CURRENT TIME · 立马锁屏"
+                                : (controller.breakReadyToUnlock
+                                    ? "BREAK COMPLETE · 请点击解除锁屏"
+                                    : "REMAINING BREAK TIME")
+                            color: controller.breakReadyToUnlock ? "#0B6623" : "#57544B"
                             font.family: "Consolas, Noto Sans CJK SC, sans-serif"
                             font.pixelSize: 12
                         }
@@ -332,7 +338,7 @@ FocusScope {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: controller.instantMode ? controller.clockTimeText : controller.breakTimeText
-                            color: "#003399"
+                            color: controller.breakReadyToUnlock ? "#0B6623" : "#003399"
                             font.family: "Consolas, DejaVu Sans Mono, monospace"
                             font.pixelSize: 52
                             font.bold: true
@@ -404,7 +410,9 @@ FocusScope {
                             width: parent.width
                             text: controller.instantMode
                                 ? "当前处于【立马锁屏模式】，点击任意区域或下方按钮即可立即返回桌面。"
-                                : "主屏正在播放水族馆护眼画面。请利用这段时间活动腰椎与肩颈，倒计时结束后系统将自动解锁并播放提示音。"
+                                : (controller.breakReadyToUnlock
+                                    ? "本次护腰休息倒计时已结束，点击下方「解除锁屏」按钮即可结束锁屏并开始下一轮守护倒计时。"
+                                    : "主屏正在播放水族馆护眼画面。请利用这段时间活动腰椎与肩颈，倒计时结束后将播放提示音并等待你点击「解除锁屏」。")
                             color: "#222222"
                             font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                             font.pixelSize: 13
@@ -414,9 +422,9 @@ FocusScope {
                     }
                 }
 
-                // Snooze 5 minutes buffer button in forced lock mode
+                // Snooze 5 minutes buffer button while forced break countdown is running
                 Rectangle {
-                    visible: !controller.instantMode
+                    visible: !controller.instantMode && !controller.breakReadyToUnlock
                     width: parent.width
                     height: 40
                     radius: 5
@@ -454,9 +462,9 @@ FocusScope {
                     }
                 }
 
-                // Instant Lock exit button on secondary monitor
+                // Unlock / Exit button on secondary monitor (instant lock or completed break)
                 Rectangle {
-                    visible: controller.instantMode
+                    visible: controller.instantMode || controller.breakReadyToUnlock
                     width: parent.width
                     height: 44
                     radius: 5
@@ -479,7 +487,9 @@ FocusScope {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "退出立马锁屏 (点击返回桌面)"
+                        text: controller.instantMode
+                            ? "退出立马锁屏 (点击返回桌面)"
+                            : "解除锁屏 (开始下一轮护腰守护)"
                         color: "#0C4A17"
                         font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                         font.pixelSize: 13
@@ -490,7 +500,13 @@ FocusScope {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: controller.exitInstantLock()
+                        onClicked: {
+                            if (controller.instantMode) {
+                                controller.exitInstantLock()
+                            } else {
+                                controller.unlockCompletedBreak()
+                            }
+                        }
                     }
                 }
             }
@@ -794,7 +810,9 @@ FocusScope {
             anchors.leftMargin: 38
             text: controller.instantMode
                 ? "立马锁屏模式已激活 · 点击屏幕任意位置或退出按钮即可解锁"
-                : "多屏同步锁屏防护中 · 如需提前解锁请操作主屏 20 次连击紧急逃生按钮"
+                : (controller.breakReadyToUnlock
+                    ? "本次护腰休息倒计时已结束 · 点击面板「解除锁屏」按钮即可结束锁屏并开始下一轮倒计时"
+                    : "多屏同步锁屏防护中 · 如需提前解锁请操作主屏 20 次连击紧急逃生按钮")
             color: "#B4CEFF"
             font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
             font.pixelSize: 13

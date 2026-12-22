@@ -137,6 +137,7 @@ class PomodoroController(QObject):
         self._locked = False
         self._paused = False
         self._instant_mode = False
+        self._break_ready_to_unlock = False
         self._show_countdown = bool(show_countdown)
         self._background_mode = (
             background_mode if background_mode in VALID_BACKGROUND_MODES else "video"
@@ -234,6 +235,10 @@ class PomodoroController(QObject):
         return self._instant_mode
 
     @Property(bool, notify=stateChanged)
+    def breakReadyToUnlock(self) -> bool:
+        return self._break_ready_to_unlock
+
+    @Property(bool, notify=stateChanged)
     def showCountdown(self) -> bool:
         return self._show_countdown
 
@@ -312,8 +317,11 @@ class PomodoroController(QObject):
     @property
     def traySummary(self) -> str:
         if self._locked:
-            mode = "立马锁屏中" if self._instant_mode else "护腰休息锁定中"
-            return f"{mode} — 剩余 {format_mmss(self._remaining_seconds)}"
+            if self._instant_mode:
+                return f"立马锁屏中 — 剩余 {format_mmss(self._remaining_seconds)}"
+            if self._break_ready_to_unlock:
+                return "护腰休息已完成 — 请点击解除锁屏"
+            return f"护腰休息锁定中 — 剩余 {format_mmss(self._remaining_seconds)}"
         if self._system_locked:
             return "系统已锁屏 — 护腰计时已自动暂停"
         if self._paused:
@@ -390,6 +398,12 @@ class PomodoroController(QObject):
             logger.info("Instant lock exited via user click.")
             self._finish_break(early=True)
 
+    @Slot()
+    def unlockCompletedBreak(self) -> None:
+        if self._locked and not self._instant_mode and self._break_ready_to_unlock:
+            logger.info("Break unlock confirmed via user button click.")
+            self._finish_break(early=False)
+
     def _save_current_settings(self) -> None:
         save_settings(
             AppSettings(
@@ -464,7 +478,7 @@ class PomodoroController(QObject):
     @Slot()
     def snoozeFiveMinutes(self) -> None:
         if self._locked:
-            if not self._instant_mode:
+            if not self._instant_mode and not self._break_ready_to_unlock:
                 logger.info("Break snoozed for 5 minutes.")
                 self._finish_break(early=True, snoozed=True)
             return
@@ -511,6 +525,9 @@ class PomodoroController(QObject):
             return
         if self._instant_mode:
             self.exitInstantLock()
+            return
+        if self._break_ready_to_unlock:
+            self.unlockCompletedBreak()
             return
         now = time.monotonic()
         if (
@@ -614,8 +631,8 @@ class PomodoroController(QObject):
         if (self._paused or self._system_locked) and not self._locked:
             return
 
-        if self._locked and self._instant_mode:
-            # Instant lock mode counts elapsed time rather than auto-expiring.
+        if self._locked and (self._instant_mode or self._break_ready_to_unlock):
+            # Instant lock mode and completed breaks wait for explicit user unlock.
             self._update_ui()
             return
 
@@ -623,7 +640,19 @@ class PomodoroController(QObject):
 
         if self._locked:
             if self._remaining_seconds <= 0:
-                self._finish_break(early=False)
+                self._remaining_seconds = 0
+                self._break_ready_to_unlock = True
+                if self._escape_clicks > 0:
+                    self._escape_clicks = 0
+                    self._escape_decay_timer.stop()
+                    self.escapeClicksChanged.emit()
+                self.stateChanged.emit()
+                self._update_ui()
+                if not self.worker_mode:
+                    play_break_finished(get_app_dir())
+                    logger.info(
+                        "Break countdown finished; awaiting user click to unlock."
+                    )
                 return
         else:
             if self._remaining_seconds <= 0:
@@ -665,6 +694,7 @@ class PomodoroController(QObject):
         self._locked = True
         self._paused = False
         self._instant_mode = instant
+        self._break_ready_to_unlock = False
         self._remaining_seconds = 0 if instant else self.break_seconds
         self._escape_clicks = 0
         self._last_escape_ts = 0.0
@@ -847,6 +877,7 @@ class PomodoroController(QObject):
         self._locked = False
         self._paused = False
         self._instant_mode = False
+        self._break_ready_to_unlock = False
         self._warning_dismissed = False
         self._escape_clicks = 0
         self._escape_decay_timer.stop()
@@ -872,8 +903,10 @@ class PomodoroController(QObject):
         if snoozed:
             logger.info("Lock snoozed for 5 minutes (remaining=300s).")
         elif not early and not was_instant:
-            play_break_finished(get_app_dir())
-            logger.info("Break completed! Unlocked screens and reset focus timer.")
+            logger.info(
+                "Break unlocked by user; starting next focus timer (%ds).",
+                self.focus_seconds,
+            )
         else:
             logger.info("Lock exited early; focus timer reset.")
 
@@ -897,6 +930,7 @@ class PomodoroController(QObject):
                 paused=self._paused,
                 system_locked=self._system_locked,
                 instant_mode=self._instant_mode,
+                break_ready_to_unlock=self._break_ready_to_unlock,
                 show_countdown=self._show_countdown,
                 warning_active=0 < self._remaining_seconds <= self.warn_threshold,
                 focus_minutes_approx=max(1, round(self.focus_seconds / 60)),

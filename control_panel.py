@@ -431,6 +431,7 @@ class ControlPanelWindow(QWidget):
         paused: bool,
         system_locked: bool = False,
         instant_mode: bool,
+        break_ready_to_unlock: bool = False,
         show_countdown: bool,
         warning_active: bool,
         focus_minutes_approx: int,
@@ -457,11 +458,14 @@ class ControlPanelWindow(QWidget):
             self.bg_mode_combo.blockSignals(False)
 
         if locked:
-            self.phase_label.setText(
-                "状态: 立马锁屏预览中（点击屏幕可退出）"
-                if instant_mode
-                else "状态: 强制护腰锁屏休息中"
-            )
+            if instant_mode:
+                self.phase_label.setText("状态: 立马锁屏预览中（点击屏幕可退出）")
+            elif break_ready_to_unlock:
+                self.phase_label.setText(
+                    "状态: 护腰休息已完成（等待点击锁屏面板解除锁屏）"
+                )
+            else:
+                self.phase_label.setText("状态: 强制护腰锁屏休息中")
             self.countdown_label.setText(time_text)
         elif system_locked:
             self.phase_label.setText("状态: 系统已锁屏 · 护腰计时已自动暂停")
