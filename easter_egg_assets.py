@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import collections
 import io
+import json
 import logging
 import math
 import urllib.error
@@ -14,26 +16,47 @@ from platform_compat import resolve_resource
 logger = logging.getLogger("aqua-lumbar-lock.easter-eggs")
 
 USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0"
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 EASTER_EGG_SPECS: tuple[dict, ...] = (
     {
         "filename": "evil_poster.png",
-        "url": "https://preview.redd.it/evil-posing-with-harpoon-commission-v0-ogyijqlo7r3f1.jpeg?auto=webp&s=81d3e9a2b1f55ea5276b312cf40afbe821e5bd8a",
+        "sources": (
+            {
+                "url": "https://preview.redd.it/evil-posing-with-harpoon-commission-v0-ogyijqlo7r3f1.jpeg?auto=webp&s=81d3e9a2b1f55ea5276b312cf40afbe821e5bd8a",
+            },
+        ),
         "max_dim": 256,
+        "remove_white_bg": False,
         "fallback": "poster",
     },
     {
         "filename": "vedal_turtle.png",
-        "url": "https://static.wikia.nocookie.net/virtualyoutuber/images/1/11/Vedal.png/revision/latest?cb=20241206044347",
+        "sources": (
+            {
+                "url": "https://aws-cdn.dereproject.com/wp-content/uploads/2026/07/02213457/vedal-vtuber-turtle-avatar.jpg",
+            },
+            {
+                "url": "https://static.wikia.nocookie.net/virtualyoutuber/images/1/11/Vedal.png/revision/latest?cb=20241206044347",
+                "headers": {"Referer": "https://virtualyoutuber.fandom.com/"},
+            },
+        ),
+        "seventv_queries": ("tutel", "vedal"),
         "max_dim": 192,
+        "remove_white_bg": True,
         "fallback": "turtle",
     },
     {
         "filename": "evil_sprite.png",
-        "url": "https://img.itch.zone/aW1hZ2UvMjM4NTE1Ny8xNDEyMDQwMy5naWY=/347x500/Ak2RJh.gif",
+        "sources": (
+            {
+                "url": "https://img.itch.zone/aW1hZ2UvMjM4NTE1Ny8xNDEyMDQwMy5naWY=/347x500/Ak2RJh.gif",
+            },
+        ),
         "max_dim": 192,
+        "remove_white_bg": False,
         "fallback": "sprite",
     },
 )
@@ -157,8 +180,207 @@ _FALLBACK_BUILDERS = {
 }
 
 
+def _query_seventv_image_urls(queries: tuple[str, ...]) -> list[str]:
+    """Query 7TV public GraphQL API as a fallback source for Vedal/tutel emote artwork."""
+    gql = (
+        "query EmoteSearch($query: String!) { "
+        "emotes(query: $query, limit: 6, page: 1) { items { id name animated host { url files { name format } } } } }"
+    )
+    urls: list[str] = []
+    for q in queries:
+        try:
+            payload = json.dumps({"query": gql, "variables": {"query": q}}).encode("utf-8")
+            req = urllib.request.Request(
+                "https://7tv.io/v3/gql",
+                data=payload,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            items = data.get("data", {}).get("emotes", {}).get("items", [])
+            for item in items:
+                host = item.get("host", {})
+                base = str(host.get("url", ""))
+                if base.startswith("//"):
+                    base = "https:" + base
+                files = host.get("files", [])
+                chosen = None
+                for preferred in ("4x.webp", "4x.png", "3x.webp", "3x.png", "2x.webp", "2x.png"):
+                    for f in files:
+                        if f.get("name") == preferred:
+                            chosen = preferred
+                            break
+                    if chosen:
+                        break
+                if base and chosen:
+                    urls.append(f"{base}/{chosen}")
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+            continue
+    return urls
+
+
+def _remove_white_background_floodfill(rgba):
+    """Strip exterior near-white background via 4-edge BFS flood-fill without piercing eye highlights."""
+    w, h = rgba.size
+    if w < 4 or h < 4:
+        return rgba, False
+
+    px = rgba.load()
+    corners = (px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1])
+    # Already natively transparent at all 4 corners -> only trim transparent padding
+    if all(c[3] < 16 for c in corners):
+        # Zero RGB on fully transparent pixels so downscaling never bleeds white halo
+        for y in range(h):
+            for x in range(w):
+                if px[x, y][3] == 0:
+                    px[x, y] = (0, 0, 0, 0)
+        bbox = rgba.getbbox()
+        return (rgba.crop(bbox) if bbox else rgba), False
+
+    near_white_corners = sum(
+        1 for r, g, b, a in corners if a >= 240 and r > 240 and g > 240 and b > 240
+    )
+    if near_white_corners < 2:
+        return rgba, False
+
+    # Edge-seeded BFS flood-fill removing exterior near-white background (threshold tolerates JPEG halo)
+    visited = bytearray(w * h)
+    removed = bytearray(w * h)
+    queue: collections.deque[tuple[int, int]] = collections.deque()
+
+    def _is_exterior_white(x: int, y: int) -> bool:
+        r, g, b, a = px[x, y]
+        if a < 16:
+            return True
+        return r >= 228 and g >= 228 and b >= 228 and (max(r, g, b) - min(r, g, b)) <= 24
+
+    for x in range(w):
+        for y in (0, h - 1):
+            idx = y * w + x
+            if not visited[idx] and _is_exterior_white(x, y):
+                visited[idx] = 1
+                queue.append((x, y))
+    for y in range(1, h - 1):
+        for x in (0, w - 1):
+            idx = y * w + x
+            if not visited[idx] and _is_exterior_white(x, y):
+                visited[idx] = 1
+                queue.append((x, y))
+
+    while queue:
+        cx, cy = queue.popleft()
+        removed[cy * w + cx] = 1
+        px[cx, cy] = (0, 0, 0, 0)
+        if cx > 0:
+            ni = cy * w + (cx - 1)
+            if not visited[ni] and _is_exterior_white(cx - 1, cy):
+                visited[ni] = 1
+                queue.append((cx - 1, cy))
+        if cx + 1 < w:
+            ni = cy * w + (cx + 1)
+            if not visited[ni] and _is_exterior_white(cx + 1, cy):
+                visited[ni] = 1
+                queue.append((cx + 1, cy))
+        if cy > 0:
+            ni = (cy - 1) * w + cx
+            if not visited[ni] and _is_exterior_white(cx, cy - 1):
+                visited[ni] = 1
+                queue.append((cx, cy - 1))
+        if cy + 1 < h:
+            ni = (cy + 1) * w + cx
+            if not visited[ni] and _is_exterior_white(cx, cy + 1):
+                visited[ni] = 1
+                queue.append((cx, cy + 1))
+
+    # 1px fringe cleanup: strip light gray/white anti-aliased halo pixels directly touching removed bg
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            if removed[row_off + x]:
+                continue
+            r, g, b, a = px[x, y]
+            if a == 0 or (r + g + b) < 510 or (max(r, g, b) - min(r, g, b)) > 32:
+                continue
+            touches_bg = (
+                (x > 0 and removed[row_off + x - 1])
+                or (x + 1 < w and removed[row_off + x + 1])
+                or (y > 0 and removed[row_off - w + x])
+                or (y + 1 < h and removed[row_off + w + x])
+            )
+            if touches_bg:
+                px[x, y] = (0, 0, 0, 0)
+
+    bbox = rgba.getbbox()
+    return (rgba.crop(bbox) if bbox else rgba), True
+
+
+def _download_and_process_source(
+    src: dict, spec: dict, dest: Path
+) -> dict[str, str]:
+    """Download one candidate URL, validate >=64x64, apply optional flood-fill & save RGBA PNG."""
+    from PIL import Image
+
+    filename = str(spec["filename"])
+    url = str(src["url"])
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        **dict(src.get("headers", {})),
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read()
+    with Image.open(io.BytesIO(raw)) as im:
+        try:
+            im.seek(0)
+        except EOFError:
+            pass
+        orig_w, orig_h = im.size
+        if orig_w < 64 or orig_h < 64:
+            raise ValueError(f"image too small ({orig_w}x{orig_h})")
+        rgba = im.convert("RGBA")
+
+    did_floodfill = False
+    if spec.get("remove_white_bg"):
+        rgba, did_floodfill = _remove_white_background_floodfill(rgba)
+    max_dim = int(spec["max_dim"])
+    if rgba.width > max_dim or rgba.height > max_dim:
+        rgba.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    if spec.get("remove_white_bg"):
+        px_out = rgba.load()
+        for yy in range(rgba.height):
+            for xx in range(rgba.width):
+                if px_out[xx, yy][3] < 96:
+                    px_out[xx, yy] = (0, 0, 0, 0)
+    rgba.save(dest, format="PNG")
+    logger.info(
+        "Downloaded & converted %s from %s (%dx%d -> %dx%d RGBA, floodfill=%s)",
+        filename,
+        url,
+        orig_w,
+        orig_h,
+        rgba.width,
+        rgba.height,
+        did_floodfill,
+    )
+    return {
+        "status": "downloaded",
+        "source_url": url,
+        "orig_size": f"{orig_w}x{orig_h}",
+        "floodfill_cutout": str(did_floodfill),
+        "path": str(dest),
+        "size": f"{rgba.width}x{rgba.height}",
+        "mode": rgba.mode,
+    }
+
+
 def ensure_easter_egg_assets(
-    *, force_download: bool = False
+    *, force_download: bool = False, only_filenames: set[str] | None = None
 ) -> dict[str, dict[str, str]]:
     """Download & convert easter egg assets to RGBA PNG, falling back to pixel art on failure."""
     out_dir = resolve_resource("assets", "easter_eggs")
@@ -169,6 +391,8 @@ def ensure_easter_egg_assets(
 
     for spec in EASTER_EGG_SPECS:
         filename = spec["filename"]
+        if only_filenames is not None and filename not in only_filenames:
+            continue
         dest = out_dir / filename
         if dest.is_file() and dest.stat().st_size > 0 and not force_download:
             with Image.open(dest) as im:
@@ -181,55 +405,41 @@ def ensure_easter_egg_assets(
             continue
 
         downloaded_ok = False
-        err_msg = ""
-        try:
-            req = urllib.request.Request(
-                spec["url"],
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read()
-            with Image.open(io.BytesIO(raw)) as im:
-                # For animated GIF/WEBP, explicitly extract frame 0
-                try:
-                    im.seek(0)
-                except EOFError:
-                    pass
-                rgba = im.convert("RGBA")
-                max_dim = int(spec["max_dim"])
-                if rgba.width > max_dim or rgba.height > max_dim:
-                    rgba.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-                rgba.save(dest, format="PNG")
-                report[filename] = {
-                    "status": "downloaded",
-                    "path": str(dest),
-                    "size": f"{rgba.width}x{rgba.height}",
-                    "mode": rgba.mode,
-                }
+        err_msgs: list[str] = []
+        candidate_sources: list[dict] = list(spec.get("sources", ()))
+        seventv_queries = spec.get("seventv_queries")
+
+        for src in candidate_sources:
+            try:
+                report[filename] = _download_and_process_source(src, spec, dest)
                 downloaded_ok = True
-                logger.info(
-                    "Downloaded & converted %s (%dx%d RGBA)",
-                    filename,
-                    rgba.width,
-                    rgba.height,
-                )
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            err_msg = str(exc)
+                break
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                err_msgs.append(f"{src['url']}: {exc}")
+
+        if not downloaded_ok and seventv_queries:
+            for url in _query_seventv_image_urls(tuple(seventv_queries)):
+                try:
+                    report[filename] = _download_and_process_source(
+                        {"url": url}, spec, dest
+                    )
+                    downloaded_ok = True
+                    break
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                    err_msgs.append(f"{url}: {exc}")
+
+        if not downloaded_ok:
+            err_summary = "; ".join(err_msgs)
             logger.warning(
                 "Failed to download %s (%s); generating retro pixel-art fallback.",
                 filename,
-                err_msg,
+                err_summary,
             )
-
-        if not downloaded_ok:
             _FALLBACK_BUILDERS[spec["fallback"]](dest)
             with Image.open(dest) as im:
                 report[filename] = {
                     "status": "fallback",
-                    "reason": err_msg,
+                    "reason": err_summary,
                     "path": str(dest),
                     "size": f"{im.width}x{im.height}",
                     "mode": im.mode,

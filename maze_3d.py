@@ -1859,11 +1859,15 @@ class MazePosterGeometry(QQuick3DGeometry):
 
 
 class MazeBillboardQuadGeometry(QQuick3DGeometry):
-    """Floor-anchored double-sided billboard quad (24x24) for patrolling Vedal turtle sprite."""
+    """Floor-anchored single vertical quad (32x22) for Y-axis cylindrical billboard sprite.
+
+    Uses a single quad with Material.NoCulling (never two mirrored back-to-back quads)
+    so the sprite renders cleanly once without overlapping mirrored silhouettes.
+    """
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        hw, h = 12.0, 24.0
+        hw, h = 16.0, 22.0
         verts: list[
             tuple[float, float, float, float, float, float, float, float, float, float]
         ] = []
@@ -1876,15 +1880,6 @@ class MazeBillboardQuadGeometry(QQuick3DGeometry):
             (hw, h, 0.0),
             (-hw, h, 0.0),
             (0.0, 0.0, 1.0),
-        )
-        _append_quad(
-            verts,
-            indices,
-            (hw, 0.0, 0.0),
-            (-hw, 0.0, 0.0),
-            (-hw, h, 0.0),
-            (hw, h, 0.0),
-            (0.0, 0.0, -1.0),
         )
         vbuf, ibuf, bmin, bmax = _pack_mesh_payload(verts, indices)
         self.clear()
@@ -2151,6 +2146,7 @@ class MazeWorldState(QObject):
         self._vedal_seg_idx = 0
         self._vedal_seg_t = 0.0
         self._vedal_pos = QVector3D(0.0, -500.0, 0.0)
+        self._vedal_yaw = 0.0
         self._vedal_roll = 0.0
 
         self._camera_pos = QVector3D(50.0, EYE_HEIGHT, 50.0)
@@ -2322,6 +2318,7 @@ class MazeWorldState(QObject):
         self._vedal_active = False
         self._vedal_path = []
         self._vedal_pos = QVector3D(0.0, -500.0, 0.0)
+        self._vedal_yaw = 0.0
         self._vedal_roll = 0.0
         if self._vedal_texture_url and self._rng.random() < 0.42:
             patrol_seed = self._pick_vedal_seed_cell(start_cell, goal_cell, actions)
@@ -2405,10 +2402,25 @@ class MazeWorldState(QObject):
             return None
         return (r, c)
 
+    def _update_vedal_yaw(self) -> None:
+        """Align single-quad Vedal billboard around the upright Y axis toward camera XZ."""
+        if not self._vedal_active:
+            return
+        dx = self._camera_pos.x() - self._vedal_pos.x()
+        dz = self._camera_pos.z() - self._vedal_pos.z()
+        if dx * dx + dz * dz > 1e-4:
+            self._vedal_yaw = math.degrees(math.atan2(dx, dz))
+
     def _spawn_vedal_patrol(
         self, start_cell: tuple[int, int], *, preferred_dir: int | None = None
     ) -> None:
-        """Build a connected corridor patrol loop (turning around corners) for Vedal turtle."""
+        """Replace any existing Vedal turtle with a single fresh corridor patrol loop."""
+        self._vedal_active = False
+        self._vedal_path = []
+        self._vedal_seg_idx = 0
+        self._vedal_seg_t = 0.0
+        self._vedal_pos = QVector3D(0.0, -500.0, 0.0)
+        self._vedal_roll = 0.0
         if not self._grid or not self._vedal_texture_url:
             return
         walk: list[tuple[int, int]] = [start_cell]
@@ -2450,6 +2462,7 @@ class MazeWorldState(QObject):
         if self._vedal_active:
             vx, vz = self._vedal_path[0]
             self._vedal_pos = QVector3D(vx, 1.0, vz)
+            self._update_vedal_yaw()
 
     def _advance_vedal(self, dt: float) -> None:
         if not self._vedal_active or not self._vedal_path:
@@ -2459,6 +2472,7 @@ class MazeWorldState(QObject):
             hop = abs(math.sin(self._elapsed * 7.0)) * 1.6
             self._vedal_pos = QVector3D(vx, 1.0 + hop, vz)
             self._vedal_roll = math.sin(self._elapsed * 7.0) * 4.5
+            self._update_vedal_yaw()
             return
 
         speed = 46.0  # ~0.46 cells/sec leisurely turtle cruise
@@ -2484,6 +2498,7 @@ class MazeWorldState(QObject):
         hop = abs(math.sin(self._elapsed * 7.2)) * 1.8
         self._vedal_pos = QVector3D(vx, 1.0 + hop, vz)
         self._vedal_roll = math.sin(self._elapsed * 7.2) * 5.0
+        self._update_vedal_yaw()
 
     def _trigger_ceiling_flip(self) -> None:
         """Start a smooth 180-degree camera roll transition (walking on ceiling <-> floor)."""
@@ -2624,9 +2639,7 @@ class MazeWorldState(QObject):
                 else:
                     egg["scale"] = max(0.0, 1.0 - _smootherstep(egg["dissolve"]))
 
-        # Advance patrolling Vedal turtle sprite
-        self._advance_vedal(safe_dt)
-
+        # Advance patrolling Vedal turtle sprite (after navigation updates camera XZ for exact yaw)
         if self._state == _STATE_FADE_IN:
             self._state_elapsed += safe_dt
             u = min(1.0, self._state_elapsed / _FADE_IN_DURATION)
@@ -2651,6 +2664,7 @@ class MazeWorldState(QObject):
                 self.regenerate_maze(initial_fade=True)
                 return
 
+        self._advance_vedal(safe_dt)
         self.frameUpdated.emit()
 
     def _advance_navigation(self, dt: float) -> None:
@@ -2948,6 +2962,9 @@ class MazeWorldState(QObject):
     def _get_vedal_pos(self) -> QVector3D:
         return self._vedal_pos
 
+    def _get_vedal_yaw(self) -> float:
+        return self._vedal_yaw
+
     def _get_vedal_roll(self) -> float:
         return self._vedal_roll
 
@@ -3013,6 +3030,7 @@ class MazeWorldState(QObject):
     posters = Property("QVariantList", _get_posters, notify=mazeChanged)
     vedalVisible = Property(bool, _get_vedal_visible, notify=frameUpdated)
     vedalPosition = Property(QVector3D, _get_vedal_pos, notify=frameUpdated)
+    vedalYaw = Property(float, _get_vedal_yaw, notify=frameUpdated)
     vedalRoll = Property(float, _get_vedal_roll, notify=frameUpdated)
     vedalTextureUrl = Property(str, _get_vedal_texture_url, notify=mazeChanged)
 

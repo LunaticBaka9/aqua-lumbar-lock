@@ -457,28 +457,31 @@ Item {
             }
         }
 
-        // 8. Patrolling Vedal green turtle camera-facing billboard sprite on corridor floor
+        // 8. Patrolling Vedal green turtle single-quad Y-axis billboard (hard alpha mask, Nearest)
         Model {
             id: vedalTurtleModel
             visible: root.world ? (root.world.vedalVisible && root.world.vedalTextureUrl.length > 0) : false
             position: root.world ? root.world.vedalPosition : Qt.vector3d(0, -500, 0)
             eulerRotation: Qt.vector3d(
                 0.0,
-                root.world ? root.world.cameraYaw : 0.0,
+                root.world ? root.world.vedalYaw : 0.0,
                 root.world ? root.world.vedalRoll : 0.0
             )
             geometry: vedalQuadGeometry
             materials: PrincipledMaterial {
                 lighting: PrincipledMaterial.NoLighting
                 cullMode: Material.NoCulling
-                alphaMode: PrincipledMaterial.Blend
-                baseColor: "#D6E0D6"
+                alphaMode: PrincipledMaterial.Mask
+                alphaCutoff: 0.5
+                baseColor: "#FFFFFF"
                 baseColorMap: Texture {
                     source: root.world ? root.world.vedalTextureUrl : ""
                     magFilter: Texture.Nearest
                     minFilter: Texture.Nearest
                     mipFilter: Texture.None
                     generateMipmaps: false
+                    tilingModeHorizontal: Texture.ClampToEdge
+                    tilingModeVertical: Texture.ClampToEdge
                 }
             }
         }
