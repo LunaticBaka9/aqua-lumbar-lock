@@ -953,9 +953,10 @@ class PomodoroController(QObject):
             for s in screens
         ]
         resolved = self.resolvedBackgroundMode
+        has_multi_screen = len(rects) >= 2
         if self._aquarium_world is not None:
             self._aquarium_world.configure_topology(
-                rects, multi_monitor=self._multi_monitor_aquarium
+                rects, multi_monitor=has_multi_screen
             )
             self._aquarium_world.set_running(
                 self._locked and resolved == SCREENSAVER_AQUARIUM
@@ -965,7 +966,7 @@ class PomodoroController(QObject):
             self._maze_manager.set_running(self._locked and resolved == SCREENSAVER_MAZE)
         if self._pipes_world is not None:
             self._pipes_world.configure_topology(
-                rects, multi_monitor=self._multi_monitor_aquarium
+                rects, multi_monitor=has_multi_screen
             )
             self._pipes_world.set_running(self._locked and resolved == SCREENSAVER_PIPES)
         if self._retro3d_world is not None:
@@ -985,7 +986,7 @@ class PomodoroController(QObject):
                 for s in ordered_screens
             ]
             self._retro3d_world.configure_topology(
-                ordered_rects, multi_monitor=self._multi_monitor_aquarium
+                ordered_rects, multi_monitor=has_multi_screen
             )
             self._retro3d_world.set_running(
                 self._locked and resolved == SCREENSAVER_RETRO3D

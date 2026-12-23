@@ -7,7 +7,7 @@ Window {
     property int screenIndex: 1
 
     visible: false
-    color: controller.multiMonitorAquarium ? "#001433" : "#003399"
+    color: "#001433"
     flags: Qt.platform.os === "windows"
         ? (Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         : (Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.BypassWindowManagerHint)

@@ -8,7 +8,7 @@ Window {
     property int screenIndex: 1
 
     visible: false
-    color: controller.multiMonitorAquarium ? "#001433" : "#003399"
+    color: "#001433"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     width: targetScreen ? targetScreen.size.width : 1280
     height: targetScreen ? targetScreen.size.height : 720
