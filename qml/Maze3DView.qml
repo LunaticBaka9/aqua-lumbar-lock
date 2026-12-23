@@ -41,7 +41,8 @@ Item {
         : ({ left: -2.0, right: 2.0, bottom: -1.125, top: 1.125, near: 4.0, far: 2200.0 })
 
     readonly property int currentThemeIndex: world ? world.themeIndex : 0
-    readonly property string currentFogColor: world ? world.fogColor : "#08060A"
+    readonly property string currentFogColor: world ? world.fogColor : "#282628"
+    readonly property int pixelDivisor: world ? Math.max(1, world.pixelDivisor) : 4
 
     // Procedural retro pixel-grain themed textures (automatically swap on floor change)
     MazeThemeTextureData {
@@ -100,29 +101,30 @@ Item {
         }
     }
 
-    // Main 3D Maze Viewport
+    // Main 3D Maze Viewport (NoAA + low-res offscreen Nearest hard-upscaling, F8 cycles ÷4/÷2/÷8/÷1)
     View3D {
         id: view3d
         anchors.fill: parent
+        smooth: false
         renderMode: View3D.Offscreen
-        explicitTextureWidth: Math.max(1, Math.round(width * root.effectiveDpr))
-        explicitTextureHeight: Math.max(1, Math.round(height * root.effectiveDpr))
+        explicitTextureWidth: Math.max(1, Math.round((width * root.effectiveDpr) / root.pixelDivisor))
+        explicitTextureHeight: Math.max(1, Math.round((height * root.effectiveDpr) / root.pixelDivisor))
 
         environment: SceneEnvironment {
             backgroundMode: SceneEnvironment.Color
             clearColor: root.currentFogColor
-            antialiasingMode: SceneEnvironment.MSAA
-            antialiasingQuality: SceneEnvironment.Medium
+            antialiasingMode: SceneEnvironment.NoAA
             temporalAAEnabled: false
             aoEnabled: false
-            tonemapMode: SceneEnvironment.TonemapModeFilmic
+            // Linear -> sRGB output without Filmic dark-toe crushing (matches sRGB->Linear shader decode)
+            tonemapMode: SceneEnvironment.TonemapModeLinear
             fog: Fog {
-                enabled: true
+                enabled: root.world ? root.world.envFogEnabled : true
                 color: root.currentFogColor
                 depthEnabled: true
-                depthNear: 155
-                depthFar: 860
-                depthCurve: 1.45
+                depthNear: root.world ? root.world.envFogNear : 680
+                depthFar: root.world ? root.world.envFogFar : 2400
+                depthCurve: root.world ? root.world.envFogCurve : 1.0
             }
         }
 
@@ -143,19 +145,19 @@ Item {
             top: root.frustumBounds.top
         }
 
-        // Dim, moody 90s OpenGL ambient & oblique fill (eliminates flat daylight washout)
+        // Per-theme oblique directional light & ambient fill (bright for Win95, dark moody for Nether)
         DirectionalLight {
             eulerRotation: Qt.vector3d(-34, -22, 0)
-            color: "#DFD4C4"
-            brightness: 0.24
-            ambientColor: "#141118"
+            color: "#EFE6D8"
+            brightness: root.world ? root.world.sceneMainLight : 0.55
+            ambientColor: root.world ? root.world.sceneAmbientColor : "#5C5854"
         }
 
-        // Restrained warm corridor lantern moving with the first-person camera
+        // Per-theme camera-attached corridor lantern (subtle in Win95, strong torch in Nether Fortress)
         PointLight {
             position: mainCamera.position
             color: "#FFEBD2"
-            brightness: 1.05
+            brightness: root.world ? root.world.lanternLight : 0.28
             constantFade: 1.0
             linearFade: 0.56
             quadraticFade: 0.34
@@ -198,9 +200,24 @@ Item {
                 property vector3d uCameraPos: mainCamera.position
                 property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
                 property real uLayerKind: 0.0
-                property real uRoughness: root.world ? root.world.wallRoughness : 0.94
+                property real uAmbientLight: root.world ? root.world.ambientLight : 0.90
+                property real uMainLight: root.world ? root.world.mainLight : 0.14
+                property real uFakeContrast: root.world ? root.world.fakeContrast : 0.10
+                property real uFloorShade: root.world ? root.world.floorShade : 0.96
+                property real uCeilingShade: root.world ? root.world.ceilingShade : 0.96
+                property real uAoStrength: root.world ? root.world.aoStrength : 0.08
+                property real uDepthDarken: root.world ? root.world.depthDarken : 0.12
+                property vector3d uFogColor: root.world ? root.world.fogColorVec : Qt.vector3d(0.16, 0.15, 0.16)
+                property real uFogStrength: root.world ? root.world.fogStrength : 0.08
+                property real uFogNear: root.world ? root.world.fogNear : 560.0
+                property real uFogFar: root.world ? root.world.fogFar : 2100.0
+                property real uDitherStrength: root.world ? root.world.ditherStrength : 0.0
+                property real uQuantizeLevels: root.world ? root.world.quantizeLevels : 0.0
+                property real uSceneLightMix: root.world ? root.world.sceneLightMix : 0.04
+                property real uGoalGlowStrength: root.world ? root.world.goalGlowStrength : 0.24
+                property real uRoughness: root.world ? root.world.wallRoughness : 1.0
                 property real uMetalness: root.world ? root.world.wallMetalness : 0.0
-                property real uSpecAmount: root.world ? root.world.wallSpecular : 0.12
+                property real uSpecAmount: root.world ? root.world.wallSpecular : 0.0
             }
         }
 
@@ -231,9 +248,24 @@ Item {
                 property vector3d uCameraPos: mainCamera.position
                 property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
                 property real uLayerKind: 1.0
-                property real uRoughness: root.world ? root.world.floorRoughness : 0.84
+                property real uAmbientLight: root.world ? root.world.ambientLight : 0.90
+                property real uMainLight: root.world ? root.world.mainLight : 0.14
+                property real uFakeContrast: root.world ? root.world.fakeContrast : 0.10
+                property real uFloorShade: root.world ? root.world.floorShade : 0.96
+                property real uCeilingShade: root.world ? root.world.ceilingShade : 0.96
+                property real uAoStrength: root.world ? root.world.aoStrength : 0.08
+                property real uDepthDarken: root.world ? root.world.depthDarken : 0.12
+                property vector3d uFogColor: root.world ? root.world.fogColorVec : Qt.vector3d(0.16, 0.15, 0.16)
+                property real uFogStrength: root.world ? root.world.fogStrength : 0.08
+                property real uFogNear: root.world ? root.world.fogNear : 560.0
+                property real uFogFar: root.world ? root.world.fogFar : 2100.0
+                property real uDitherStrength: root.world ? root.world.ditherStrength : 0.0
+                property real uQuantizeLevels: root.world ? root.world.quantizeLevels : 0.0
+                property real uSceneLightMix: root.world ? root.world.sceneLightMix : 0.04
+                property real uGoalGlowStrength: root.world ? root.world.goalGlowStrength : 0.24
+                property real uRoughness: root.world ? root.world.floorRoughness : 1.0
                 property real uMetalness: root.world ? root.world.floorMetalness : 0.0
-                property real uSpecAmount: root.world ? root.world.floorSpecular : 0.16
+                property real uSpecAmount: root.world ? root.world.floorSpecular : 0.0
             }
         }
 
@@ -264,9 +296,24 @@ Item {
                 property vector3d uCameraPos: mainCamera.position
                 property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
                 property real uLayerKind: 2.0
-                property real uRoughness: root.world ? root.world.ceilingRoughness : 0.96
+                property real uAmbientLight: root.world ? root.world.ambientLight : 0.90
+                property real uMainLight: root.world ? root.world.mainLight : 0.14
+                property real uFakeContrast: root.world ? root.world.fakeContrast : 0.10
+                property real uFloorShade: root.world ? root.world.floorShade : 0.96
+                property real uCeilingShade: root.world ? root.world.ceilingShade : 0.96
+                property real uAoStrength: root.world ? root.world.aoStrength : 0.08
+                property real uDepthDarken: root.world ? root.world.depthDarken : 0.12
+                property vector3d uFogColor: root.world ? root.world.fogColorVec : Qt.vector3d(0.16, 0.15, 0.16)
+                property real uFogStrength: root.world ? root.world.fogStrength : 0.08
+                property real uFogNear: root.world ? root.world.fogNear : 560.0
+                property real uFogFar: root.world ? root.world.fogFar : 2100.0
+                property real uDitherStrength: root.world ? root.world.ditherStrength : 0.0
+                property real uQuantizeLevels: root.world ? root.world.quantizeLevels : 0.0
+                property real uSceneLightMix: root.world ? root.world.sceneLightMix : 0.04
+                property real uGoalGlowStrength: root.world ? root.world.goalGlowStrength : 0.24
+                property real uRoughness: root.world ? root.world.ceilingRoughness : 1.0
                 property real uMetalness: root.world ? root.world.ceilingMetalness : 0.0
-                property real uSpecAmount: root.world ? root.world.ceilingSpecular : 0.08
+                property real uSpecAmount: root.world ? root.world.ceilingSpecular : 0.0
             }
         }
 
@@ -388,9 +435,24 @@ Item {
                     property vector3d uCameraPos: mainCamera.position
                     property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
                     property real uLayerKind: 0.0
-                    property real uRoughness: 0.90
+                    property real uAmbientLight: root.world ? root.world.ambientLight : 0.90
+                    property real uMainLight: root.world ? root.world.mainLight : 0.14
+                    property real uFakeContrast: root.world ? root.world.fakeContrast : 0.10
+                    property real uFloorShade: root.world ? root.world.floorShade : 0.96
+                    property real uCeilingShade: root.world ? root.world.ceilingShade : 0.96
+                    property real uAoStrength: root.world ? root.world.aoStrength : 0.08
+                    property real uDepthDarken: root.world ? root.world.depthDarken : 0.12
+                    property vector3d uFogColor: root.world ? root.world.fogColorVec : Qt.vector3d(0.16, 0.15, 0.16)
+                    property real uFogStrength: root.world ? root.world.fogStrength : 0.08
+                    property real uFogNear: root.world ? root.world.fogNear : 560.0
+                    property real uFogFar: root.world ? root.world.fogFar : 2100.0
+                    property real uDitherStrength: root.world ? root.world.ditherStrength : 0.0
+                    property real uQuantizeLevels: root.world ? root.world.quantizeLevels : 0.0
+                    property real uSceneLightMix: root.world ? root.world.sceneLightMix : 0.04
+                    property real uGoalGlowStrength: root.world ? root.world.goalGlowStrength : 0.24
+                    property real uRoughness: 1.0
                     property real uMetalness: 0.0
-                    property real uSpecAmount: 0.10
+                    property real uSpecAmount: 0.0
                 }
             }
         }

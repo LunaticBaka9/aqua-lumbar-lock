@@ -581,6 +581,19 @@ class PomodoroController(QObject):
             self._finish_break(early=True)
 
     @Slot()
+    def triggerDebugF8(self) -> None:
+        """Debug hotkey F8: cycle 3D Maze low-res pixel divisor (÷4 / ÷2 / ÷8 / ÷1)."""
+        if not self._locked:
+            return
+        if self.resolvedBackgroundMode == SCREENSAVER_MAZE and self._maze_world is not None:
+            div = self._maze_world.cyclePixelDivisor()
+            logger.info(
+                "Debug F8: 3D Maze pixel divisor switched to ÷%d (theme=%s).",
+                div,
+                self._maze_world.themeName,
+            )
+
+    @Slot()
     def triggerDebugF9(self) -> None:
         """Debug hotkey F9: force easter egg in active 3D Maze or 3D Pipes screensaver."""
         if not self._locked:

@@ -4,12 +4,14 @@ Provides:
 - Recursive-backtracker solvable 15x15 maze generation
 - Merged lightweight QQuick3DGeometry buffers for walls, floor, and ceiling (3 draw calls)
   with baked per-vertex wall-contact fake AO in UV1.x
-- 4 classic procedural 64x64 retro pixel-grain themes (bevels, single-block variance, deep seams)
-  that automatically rotate every time the player finishes a level and descends to the next floor:
-    0. 经典红砖层 (红砖墙 + 深色木地板 + 灰白石膏天花板)
+- 5 procedural 64x64 retro pixel-grain themes with independent per-theme lighting, fog, fake
+  contrast, AO, and 4x4 Bayer dithering/quantization parameters, rotating each floor:
+    0. Win95 经典红砖层 (默认第 1 层：暖红陶土砖 + 浅灰水泥缝 + 蜂蜜暖棕木地板 + 灰白 2x2 吊顶格栅)
     1. 苔藓石砖层 (苔藓石砖墙 + 青石板地 + 暗石天花板)
     2. 复古大理石层 (复古大理石墙 + 棋盘格/浅石地 + 雕花格栅顶)
     3. 工业金属层 (工业金属板墙 + 金属网格地 + 暗钢结构顶)
+    4. 暗红地狱堡垒 (Nether Fortress：保留原偏暗红砖/黑砖缝/暗木/暗灰顶与 DOOM 式压暗抖动)
+- Low-resolution offscreen Nearest upscaling (NoAA) with F8 divisor cycling (÷4 / ÷2 / ÷8 / ÷1)
 - Classic corridor floating polyhedron easter eggs that smoothly roll the camera 180° upside-down
 - Smooth first-person auto-navigation AI + spinning glowing exit trophy + level fade loop
 - Calibrated unified-scale multi-monitor off-axis frustum bounds for seamless dual-screen corridors
@@ -82,64 +84,198 @@ _EGG_TRIGGER_DIST = 26.0
 _EGG_DISSOLVE_DURATION = 0.38
 
 _VERTEX_STRIDE = 40  # pos3 (12) + norm3 (12) + uv0_2 (8) + uv1_2 (8)
+_PIXEL_DIVISOR_STEPS: tuple[int, ...] = (4, 2, 8, 1)
 
-# 4 retro material themes rotated per maze floor
+
+def _hex_to_vec3(hex_color: str) -> QVector3D:
+    s = hex_color.strip().lstrip("#")
+    if len(s) != 6:
+        return QVector3D(0.03, 0.02, 0.04)
+    return QVector3D(
+        int(s[0:2], 16) / 255.0,
+        int(s[2:4], 16) / 255.0,
+        int(s[4:6], 16) / 255.0,
+    )
+
+
+# 5 retro material themes with independent per-theme lighting, fog, AO & Bayer dithering profiles
 MAZE_THEMES: tuple[dict, ...] = (
     {
-        "id": "classic_brick",
-        "name": "经典红砖层",
-        "fogColor": "#08060A",
-        "wallRoughness": 0.94,
-        "floorRoughness": 0.84,
-        "ceilingRoughness": 0.96,
+        "id": "win95_classic_brick",
+        "name": "Win95 经典红砖层",
+        # Bright even Win95 lighting: warm terracotta bricks & clean gray-white acoustic ceiling
+        "ambientLight": 0.90,
+        "mainLight": 0.14,
+        "sceneMainLight": 0.55,
+        "sceneAmbientColor": "#5C5854",
+        "lanternLight": 0.28,
+        "fakeContrast": 0.10,  # Gentle 10% N/S vs E/W corner distinction
+        "floorShade": 0.96,
+        "ceilingShade": 0.96,
+        "aoStrength": 0.08,  # Minimal contact darkening so bright mortar & ceiling stay clean
+        "depthDarken": 0.12,  # Clear visibility to far corners & dead-end walls
+        "fogColor": "#282628",
+        "fogStrength": 0.08,
+        "fogNear": 560.0,
+        "fogFar": 2100.0,
+        "envFogEnabled": True,
+        "envFogNear": 680.0,
+        "envFogFar": 2400.0,
+        "envFogCurve": 1.0,
+        "ditherStrength": 0.0,
+        "quantizeLevels": 0.0,
+        "sceneLightMix": 0.04,
+        "goalGlowStrength": 0.24,
+        "wallRoughness": 1.0,
+        "floorRoughness": 1.0,
+        "ceilingRoughness": 1.0,
         "wallMetalness": 0.0,
         "floorMetalness": 0.0,
         "ceilingMetalness": 0.0,
-        "wallSpecular": 0.12,
-        "floorSpecular": 0.16,
-        "ceilingSpecular": 0.08,
+        "wallSpecular": 0.0,
+        "floorSpecular": 0.0,
+        "ceilingSpecular": 0.0,
     },
     {
         "id": "mossy_stone",
         "name": "苔藓石砖层",
-        "fogColor": "#050908",
-        "wallRoughness": 0.96,
-        "floorRoughness": 0.86,
-        "ceilingRoughness": 0.96,
+        "ambientLight": 0.54,
+        "mainLight": 0.26,
+        "sceneMainLight": 0.42,
+        "sceneAmbientColor": "#222E29",
+        "lanternLight": 0.65,
+        "fakeContrast": 0.22,
+        "floorShade": 0.90,
+        "ceilingShade": 0.84,
+        "aoStrength": 0.56,
+        "depthDarken": 0.44,
+        "fogColor": "#0D1613",
+        "fogStrength": 0.34,
+        "fogNear": 260.0,
+        "fogFar": 1350.0,
+        "envFogEnabled": True,
+        "envFogNear": 300.0,
+        "envFogFar": 1450.0,
+        "envFogCurve": 1.20,
+        "ditherStrength": 0.30,
+        "quantizeLevels": 42.0,
+        "sceneLightMix": 0.16,
+        "goalGlowStrength": 0.34,
+        "wallRoughness": 1.0,
+        "floorRoughness": 0.96,
+        "ceilingRoughness": 1.0,
         "wallMetalness": 0.0,
         "floorMetalness": 0.0,
         "ceilingMetalness": 0.0,
-        "wallSpecular": 0.10,
-        "floorSpecular": 0.18,
-        "ceilingSpecular": 0.08,
+        "wallSpecular": 0.0,
+        "floorSpecular": 0.06,
+        "ceilingSpecular": 0.0,
     },
     {
         "id": "retro_marble",
         "name": "复古大理石层",
-        "fogColor": "#07070C",
-        "wallRoughness": 0.62,
-        "floorRoughness": 0.56,
-        "ceilingRoughness": 0.84,
+        "ambientLight": 0.70,
+        "mainLight": 0.24,
+        "sceneMainLight": 0.52,
+        "sceneAmbientColor": "#363642",
+        "lanternLight": 0.48,
+        "fakeContrast": 0.16,
+        "floorShade": 0.93,
+        "ceilingShade": 0.90,
+        "aoStrength": 0.30,
+        "depthDarken": 0.24,
+        "fogColor": "#171720",
+        "fogStrength": 0.20,
+        "fogNear": 380.0,
+        "fogFar": 1650.0,
+        "envFogEnabled": True,
+        "envFogNear": 440.0,
+        "envFogFar": 1800.0,
+        "envFogCurve": 1.10,
+        "ditherStrength": 0.14,
+        "quantizeLevels": 56.0,
+        "sceneLightMix": 0.22,
+        "goalGlowStrength": 0.30,
+        "wallRoughness": 0.74,
+        "floorRoughness": 0.68,
+        "ceilingRoughness": 0.90,
         "wallMetalness": 0.04,
         "floorMetalness": 0.04,
-        "ceilingMetalness": 0.02,
-        "wallSpecular": 0.28,
-        "floorSpecular": 0.30,
-        "ceilingSpecular": 0.14,
+        "ceilingMetalness": 0.0,
+        "wallSpecular": 0.18,
+        "floorSpecular": 0.22,
+        "ceilingSpecular": 0.08,
     },
     {
         "id": "industrial_metal",
         "name": "工业金属层",
-        "fogColor": "#06080B",
-        "wallRoughness": 0.54,
-        "floorRoughness": 0.48,
-        "ceilingRoughness": 0.66,
-        "wallMetalness": 0.26,
-        "floorMetalness": 0.30,
-        "ceilingMetalness": 0.22,
-        "wallSpecular": 0.36,
-        "floorSpecular": 0.38,
-        "ceilingSpecular": 0.24,
+        "ambientLight": 0.58,
+        "mainLight": 0.28,
+        "sceneMainLight": 0.46,
+        "sceneAmbientColor": "#242B36",
+        "lanternLight": 0.62,
+        "fakeContrast": 0.24,
+        "floorShade": 0.90,
+        "ceilingShade": 0.85,
+        "aoStrength": 0.48,
+        "depthDarken": 0.38,
+        "fogColor": "#0E141B",
+        "fogStrength": 0.30,
+        "fogNear": 280.0,
+        "fogFar": 1400.0,
+        "envFogEnabled": True,
+        "envFogNear": 320.0,
+        "envFogFar": 1500.0,
+        "envFogCurve": 1.20,
+        "ditherStrength": 0.26,
+        "quantizeLevels": 44.0,
+        "sceneLightMix": 0.28,
+        "goalGlowStrength": 0.34,
+        "wallRoughness": 0.58,
+        "floorRoughness": 0.54,
+        "ceilingRoughness": 0.70,
+        "wallMetalness": 0.24,
+        "floorMetalness": 0.28,
+        "ceilingMetalness": 0.20,
+        "wallSpecular": 0.30,
+        "floorSpecular": 0.32,
+        "ceilingSpecular": 0.20,
+    },
+    {
+        "id": "nether_fortress",
+        "name": "暗红地狱堡垒 (Nether Fortress)",
+        # Preserved moody dark crimson DOOM-style rendering (strong falloff, AO, contrast & Bayer)
+        "ambientLight": 0.22,
+        "mainLight": 0.20,
+        "sceneMainLight": 0.24,
+        "sceneAmbientColor": "#141118",
+        "lanternLight": 1.05,
+        "fakeContrast": 0.34,  # Strong N/S vs E/W corner pop (~0.40 linear ratio)
+        "floorShade": 0.87,
+        "ceilingShade": 0.78,
+        "aoStrength": 1.00,  # Full heavy wall-floor/ceiling contact AO
+        "depthDarken": 0.96,  # Full DOOM COLORMAP torchlight falloff
+        "fogColor": "#08060A",
+        "fogStrength": 0.55,
+        "fogNear": 155.0,
+        "fogFar": 860.0,
+        "envFogEnabled": True,
+        "envFogNear": 155.0,
+        "envFogFar": 860.0,
+        "envFogCurve": 1.45,
+        "ditherStrength": 0.70,
+        "quantizeLevels": 26.0,
+        "sceneLightMix": 0.34,
+        "goalGlowStrength": 0.40,
+        "wallRoughness": 1.0,
+        "floorRoughness": 0.92,
+        "ceilingRoughness": 1.0,
+        "wallMetalness": 0.0,
+        "floorMetalness": 0.0,
+        "ceilingMetalness": 0.0,
+        "wallSpecular": 0.0,
+        "floorSpecular": 0.04,
+        "ceilingSpecular": 0.0,
     },
 )
 
@@ -755,12 +891,175 @@ def _plan_wall_follower_route(
 
 
 # =============================================================================
-# 4 Retro 64x64 Procedural Pixel-Art Texture Themes (Nearest-Filtered)
+# 5 Retro 64x64 Procedural Pixel-Art Texture Themes (Nearest-Filtered)
 # =============================================================================
 
 
-def _gen_theme0_brick_wall() -> bytes:
-    """Theme 0 Wall: Aged deep red-terracotta bricks with bevels, grain & irregular dark mortar."""
+def _gen_win95_brick_wall() -> bytes:
+    """Theme 0 Wall (Win95 Classic): Warm terracotta bricks (#A83824-#C04A34) + light gray mortar."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19950825)
+    brick_h, brick_w = 8, 16  # 8 rows high x 4 bricks wide (Running Bond)
+    rows, cols = size // brick_h, size // brick_w
+
+    brick_tones: list[list[tuple[float, float, float]]] = []
+    for _r in range(rows):
+        row_t: list[tuple[float, float, float]] = []
+        for _c in range(cols):
+            variant = rng.random()
+            if variant < 0.18:
+                # Occasional slightly deeper warm terracotta brick (~#8F2E1E)
+                tone = (rng.uniform(142, 158), rng.uniform(45, 55), rng.uniform(29, 36))
+            elif variant < 0.74:
+                # Core bright Win95 terracotta red (#A83824 - #B8422C)
+                tone = (rng.uniform(168, 186), rng.uniform(56, 68), rng.uniform(36, 46))
+            else:
+                # Warm sun-kissed clay brick (#B84530 - #C04A34)
+                tone = (rng.uniform(184, 195), rng.uniform(68, 78), rng.uniform(46, 55))
+            row_t.append(tone)
+        brick_tones.append(row_t)
+
+    idx = 0
+    for py in range(size):
+        row = py // brick_h
+        ly = py % brick_h
+        stagger = (brick_w // 2) if (row % 2 == 1) else 0
+        for px in range(size):
+            sx = (px + stagger) % size
+            col = sx // brick_w
+            lx = sx % brick_w
+
+            if ly == 0 or lx == 0:
+                # Crisp light/medium cement-gray mortar (#8F8F8F - #A6A6A6) with fine neutral grain
+                m = 154.0 + rng.uniform(-9.0, 10.0)
+                r_c, g_c, b_c = m + 1.0, m, m - 1.0
+            else:
+                br_r, br_g, br_b = brick_tones[row][col]
+                # Restrained top/left highlight pixel & 1px bottom/right dark red-brown shadow edge
+                if ly == brick_h - 1 or lx == 1:
+                    bevel = 1.11
+                elif ly == 1 or lx == brick_w - 1:
+                    bevel = 0.78
+                else:
+                    bevel = 1.0
+                grain = rng.uniform(-7.0, 7.0)
+                speckle = rng.uniform(-16.0, 12.0) if rng.random() < 0.11 else 0.0
+                r_c = br_r * bevel + grain + speckle
+                g_c = br_g * bevel + grain * 0.65 + speckle * 0.55
+                b_c = br_b * bevel + grain * 0.50 + speckle * 0.45
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_win95_honey_wood_floor() -> bytes:
+    """Theme 0 Floor (Win95 Classic): Warm honey/oak planks (#8C6130-#A6753E) laid longitudinally."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19950901)
+    plank_w = 8  # 8 crisp longitudinal boards across 64px
+    n_planks = size // plank_w
+    plank_base = [
+        (rng.uniform(140, 166), rng.uniform(97, 117), rng.uniform(48, 62))
+        for _ in range(n_planks)
+    ]
+    # Staggered transverse end-joints per board
+    end_joints = (12, 44, 26, 56, 8, 38, 20, 50)
+
+    idx = 0
+    for py in range(size):
+        for px in range(size):
+            plank = px // plank_w
+            lx = px % plank_w
+            pr, pg, pb = plank_base[plank]
+            jy = end_joints[plank % len(end_joints)]
+            dy_j = (py - jy) % size
+
+            # Subtle longitudinal wood grain: light amber streaks (#B88649) & dark oak lines (#5C3B1A)
+            wave = math.sin((px + plank * 2.3) * 1.15 + math.sin(py * 0.14) * 1.4)
+            fine = math.cos(px * 2.4 + py * 0.07)
+            noise = rng.uniform(-6.0, 6.0)
+
+            if lx == 0 or dy_j == 0:
+                # Thin crisp dark-brown plank seam (#5C3B1A)
+                r_c = 92.0 + noise * 0.6
+                g_c = 59.0 + noise * 0.45
+                b_c = 26.0 + noise * 0.35
+            else:
+                if lx == 1 or dy_j == 1:
+                    bevel = 1.07
+                elif lx == plank_w - 1 or dy_j == size - 1:
+                    bevel = 0.90
+                else:
+                    bevel = 1.0
+                if wave > 0.62:
+                    # Warm amber highlight streak toward #B88649
+                    r_c = pr * bevel + 16.0 + fine * 3.0 + noise
+                    g_c = pg * bevel + 13.0 + fine * 2.4 + noise * 0.8
+                    b_c = pb * bevel + 8.0 + fine * 1.6 + noise * 0.6
+                elif wave < -0.68:
+                    # Subtle dark oak grain fiber toward #5C3B1A
+                    r_c = pr * bevel - 28.0 + noise
+                    g_c = pg * bevel - 21.0 + noise * 0.8
+                    b_c = pb * bevel - 13.0 + noise * 0.6
+                else:
+                    r_c = pr * bevel + wave * 9.0 + fine * 3.5 + noise
+                    g_c = pg * bevel + wave * 7.0 + fine * 2.6 + noise * 0.8
+                    b_c = pb * bevel + wave * 4.2 + fine * 1.6 + noise * 0.6
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_win95_ceiling_grid() -> bytes:
+    """Theme 0 Ceiling (Win95 Classic): Bright gray-white (#C8C8C8-#D6D6D6) 2x2 acoustic drop grid."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19950915)
+    tile = 32  # Clean 2x2 suspended ceiling grid
+    tile_shift = [[rng.uniform(-4.0, 4.0) for _ in range(2)] for _ in range(2)]
+
+    idx = 0
+    for py in range(size):
+        ry, ty = py // tile, py % tile
+        for px in range(size):
+            rx, tx = px // tile, px % tile
+            t_off = tile_shift[ry][rx]
+
+            if tx == 0 or ty == 0:
+                # Crisp medium-gray T-bar grid line (#8C8C8C - #9A9A9A)
+                base = 146.0 + rng.uniform(-5.0, 6.0)
+            elif tx == 1 or ty == tile - 1:
+                # Subtle clean light tile edge
+                base = 214.0 + t_off + rng.uniform(-3.0, 3.0)
+            else:
+                # Bright clean neutral light gray (#C8C8C8 - #D6D6D6) + sparse 1px acoustic speckles
+                base = 207.0 + t_off + rng.uniform(-4.0, 4.0)
+                roll = rng.random()
+                if roll < 0.065:
+                    base -= rng.uniform(22.0, 36.0)
+                elif roll < 0.105:
+                    base += rng.uniform(6.0, 12.0)
+
+            buf[idx] = _clamp_u8(base)
+            buf[idx + 1] = _clamp_u8(base)
+            buf[idx + 2] = _clamp_u8(base + 1.0)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_nether_brick_wall() -> bytes:
+    """Theme 4 Wall (Nether Fortress): Preserved aged dark crimson bricks, bevels & dark mortar."""
     size = 64
     buf = bytearray(size * size * 4)
     rng = random.Random(19950824)
@@ -826,8 +1125,8 @@ def _gen_theme0_brick_wall() -> bytes:
     return bytes(buf)
 
 
-def _gen_theme0_dark_wood_floor() -> bytes:
-    """Theme 0 Floor: Rich dark aged walnut/oak planks with bevels, deep seams & iron nails."""
+def _gen_nether_dark_wood_floor() -> bytes:
+    """Theme 4 Floor (Nether Fortress): Preserved rich dark aged walnut/oak planks & iron nails."""
     size = 64
     buf = bytearray(size * size * 4)
     rng = random.Random(19980625)
@@ -882,8 +1181,8 @@ def _gen_theme0_dark_wood_floor() -> bytes:
     return bytes(buf)
 
 
-def _gen_theme0_plaster_ceiling() -> bytes:
-    """Theme 0 Ceiling: Muted gray-white plaster/acoustic ceiling tiles with beveled grid & stipple."""
+def _gen_nether_plaster_ceiling() -> bytes:
+    """Theme 4 Ceiling (Nether Fortress): Preserved muted dark gray plaster tiles & stipple."""
     size = 64
     buf = bytearray(size * size * 4)
     rng = random.Random(20011025)
@@ -1350,9 +1649,9 @@ def _gen_theme3_steel_ceiling() -> bytes:
 
 _THEME_GENERATORS: tuple[dict[str, object], ...] = (
     {
-        "wall": _gen_theme0_brick_wall,
-        "floor": _gen_theme0_dark_wood_floor,
-        "ceiling": _gen_theme0_plaster_ceiling,
+        "wall": _gen_win95_brick_wall,
+        "floor": _gen_win95_honey_wood_floor,
+        "ceiling": _gen_win95_ceiling_grid,
     },
     {
         "wall": _gen_theme1_mossy_stone_wall,
@@ -1368,6 +1667,11 @@ _THEME_GENERATORS: tuple[dict[str, object], ...] = (
         "wall": _gen_theme3_metal_wall,
         "floor": _gen_theme3_metal_grid_floor,
         "ceiling": _gen_theme3_steel_ceiling,
+    },
+    {
+        "wall": _gen_nether_brick_wall,
+        "floor": _gen_nether_dark_wood_floor,
+        "ceiling": _gen_nether_plaster_ceiling,
     },
 )
 
@@ -1803,6 +2107,7 @@ class MazeWorldState(QObject):
     frameUpdated = Signal()
     mazeChanged = Signal()
     topologyChanged = Signal()
+    renderSettingsChanged = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -1810,6 +2115,7 @@ class MazeWorldState(QObject):
         self._elapsed = 0.0
         self._level = 0
         self._theme_index = 0
+        self._pixel_divisor_idx = 0  # Default ÷4 (classic crisp Win95 VGA resolution)
         self._maze_revision = 0
         self._topology_revision = 0
         self._is_multi_monitor = False
@@ -2232,6 +2538,15 @@ class MazeWorldState(QObject):
         """F10: Immediately descend to the next maze floor and rotate material theme."""
         self.regenerate_maze(initial_fade=False)
 
+    @Slot(result=int)
+    def cyclePixelDivisor(self) -> int:
+        """F8: Cycle low-resolution offscreen divisor (÷4 -> ÷2 -> ÷8 -> ÷1)."""
+        self._pixel_divisor_idx = (self._pixel_divisor_idx + 1) % len(
+            _PIXEL_DIVISOR_STEPS
+        )
+        self.renderSettingsChanged.emit()
+        return self._get_pixel_divisor()
+
     def _on_tick(self) -> None:
         self.step(0.033)
 
@@ -2466,6 +2781,75 @@ class MazeWorldState(QObject):
     def _get_fog_color(self) -> str:
         return str(self._cur_theme()["fogColor"])
 
+    def _get_fog_color_vec(self) -> QVector3D:
+        return _hex_to_vec3(str(self._cur_theme()["fogColor"]))
+
+    def _get_ambient_light(self) -> float:
+        return float(self._cur_theme()["ambientLight"])
+
+    def _get_main_light(self) -> float:
+        return float(self._cur_theme()["mainLight"])
+
+    def _get_scene_main_light(self) -> float:
+        return float(self._cur_theme()["sceneMainLight"])
+
+    def _get_scene_ambient_color(self) -> str:
+        return str(self._cur_theme()["sceneAmbientColor"])
+
+    def _get_lantern_light(self) -> float:
+        return float(self._cur_theme()["lanternLight"])
+
+    def _get_fake_contrast(self) -> float:
+        return float(self._cur_theme()["fakeContrast"])
+
+    def _get_floor_shade(self) -> float:
+        return float(self._cur_theme()["floorShade"])
+
+    def _get_ceiling_shade(self) -> float:
+        return float(self._cur_theme()["ceilingShade"])
+
+    def _get_ao_strength(self) -> float:
+        return float(self._cur_theme()["aoStrength"])
+
+    def _get_depth_darken(self) -> float:
+        return float(self._cur_theme()["depthDarken"])
+
+    def _get_fog_strength(self) -> float:
+        return float(self._cur_theme()["fogStrength"])
+
+    def _get_fog_near(self) -> float:
+        return float(self._cur_theme()["fogNear"])
+
+    def _get_fog_far(self) -> float:
+        return float(self._cur_theme()["fogFar"])
+
+    def _get_env_fog_enabled(self) -> bool:
+        return bool(self._cur_theme()["envFogEnabled"])
+
+    def _get_env_fog_near(self) -> float:
+        return float(self._cur_theme()["envFogNear"])
+
+    def _get_env_fog_far(self) -> float:
+        return float(self._cur_theme()["envFogFar"])
+
+    def _get_env_fog_curve(self) -> float:
+        return float(self._cur_theme()["envFogCurve"])
+
+    def _get_dither_strength(self) -> float:
+        return float(self._cur_theme()["ditherStrength"])
+
+    def _get_quantize_levels(self) -> float:
+        return float(self._cur_theme()["quantizeLevels"])
+
+    def _get_scene_light_mix(self) -> float:
+        return float(self._cur_theme()["sceneLightMix"])
+
+    def _get_goal_glow_strength(self) -> float:
+        return float(self._cur_theme()["goalGlowStrength"])
+
+    def _get_pixel_divisor(self) -> int:
+        return int(_PIXEL_DIVISOR_STEPS[self._pixel_divisor_idx])
+
     def _get_wall_roughness(self) -> float:
         return float(self._cur_theme()["wallRoughness"])
 
@@ -2570,6 +2954,29 @@ class MazeWorldState(QObject):
     themeIndex = Property(int, _get_theme_index, notify=mazeChanged)
     themeName = Property(str, _get_theme_name, notify=mazeChanged)
     fogColor = Property(str, _get_fog_color, notify=mazeChanged)
+    fogColorVec = Property(QVector3D, _get_fog_color_vec, notify=mazeChanged)
+    ambientLight = Property(float, _get_ambient_light, notify=mazeChanged)
+    mainLight = Property(float, _get_main_light, notify=mazeChanged)
+    sceneMainLight = Property(float, _get_scene_main_light, notify=mazeChanged)
+    sceneAmbientColor = Property(str, _get_scene_ambient_color, notify=mazeChanged)
+    lanternLight = Property(float, _get_lantern_light, notify=mazeChanged)
+    fakeContrast = Property(float, _get_fake_contrast, notify=mazeChanged)
+    floorShade = Property(float, _get_floor_shade, notify=mazeChanged)
+    ceilingShade = Property(float, _get_ceiling_shade, notify=mazeChanged)
+    aoStrength = Property(float, _get_ao_strength, notify=mazeChanged)
+    depthDarken = Property(float, _get_depth_darken, notify=mazeChanged)
+    fogStrength = Property(float, _get_fog_strength, notify=mazeChanged)
+    fogNear = Property(float, _get_fog_near, notify=mazeChanged)
+    fogFar = Property(float, _get_fog_far, notify=mazeChanged)
+    envFogEnabled = Property(bool, _get_env_fog_enabled, notify=mazeChanged)
+    envFogNear = Property(float, _get_env_fog_near, notify=mazeChanged)
+    envFogFar = Property(float, _get_env_fog_far, notify=mazeChanged)
+    envFogCurve = Property(float, _get_env_fog_curve, notify=mazeChanged)
+    ditherStrength = Property(float, _get_dither_strength, notify=mazeChanged)
+    quantizeLevels = Property(float, _get_quantize_levels, notify=mazeChanged)
+    sceneLightMix = Property(float, _get_scene_light_mix, notify=mazeChanged)
+    goalGlowStrength = Property(float, _get_goal_glow_strength, notify=mazeChanged)
+    pixelDivisor = Property(int, _get_pixel_divisor, notify=renderSettingsChanged)
     wallRoughness = Property(float, _get_wall_roughness, notify=mazeChanged)
     floorRoughness = Property(float, _get_floor_roughness, notify=mazeChanged)
     ceilingRoughness = Property(float, _get_ceiling_roughness, notify=mazeChanged)

@@ -23,7 +23,9 @@ FocusScope {
     focus: true
 
     Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_F9) {
+        if (event.key === Qt.Key_F8) {
+            controller.triggerDebugF8()
+        } else if (event.key === Qt.Key_F9) {
             controller.triggerDebugF9()
         } else if (event.key === Qt.Key_F10) {
             controller.triggerDebugF10()
