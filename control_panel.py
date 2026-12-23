@@ -21,6 +21,13 @@ from PySide6.QtWidgets import (
 )
 
 from platform_compat import describe_environment
+from settings_store import (
+    DEFAULT_SCREENSAVER,
+    SCREENSAVER_AQUARIUM,
+    SCREENSAVER_MAZE,
+    SCREENSAVER_STATIC,
+    normalize_screensaver_mode,
+)
 from tray_icon import create_aquarium_tray_icon
 
 XP_QSS = """
@@ -147,7 +154,7 @@ class ControlPanelWindow(QWidget):
         focus_seconds: int,
         break_seconds: int,
         show_countdown: bool = False,
-        background_mode: str = "video",
+        background_mode: str = DEFAULT_SCREENSAVER,
         multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         parent=None,
@@ -316,22 +323,29 @@ class ControlPanelWindow(QWidget):
         apply_row.addWidget(self.apply_btn)
         cfg_grid.addLayout(apply_row, 2, 0, 1, 4)
 
-        cfg_grid.addWidget(QLabel("背景渲染模式:"), 3, 0)
+        cfg_grid.addWidget(QLabel("选择屏保："), 3, 0)
         self.bg_mode_combo = QComboBox()
-        self.bg_mode_combo.addItem("实景视频 (aquarium.mp4)", "video")
-        label_3d = (
-            "实时 3D 水族馆 (Qt Quick 3D)"
+        label_aquarium = (
+            "Marine Aquarium 3 (实时 3D 水族馆)"
             if quick3d_available
-            else "实时 3D 水族馆 (当前环境不可用)"
+            else "Marine Aquarium 3 (实时 3D 水族馆 · 当前环境不可用)"
         )
-        self.bg_mode_combo.addItem(label_3d, "3d")
-        idx = self.bg_mode_combo.findData(background_mode)
+        label_maze = (
+            "3D Maze (经典三维迷宫)"
+            if quick3d_available
+            else "3D Maze (经典三维迷宫 · 当前环境不可用)"
+        )
+        self.bg_mode_combo.addItem(label_aquarium, SCREENSAVER_AQUARIUM)
+        self.bg_mode_combo.addItem(label_maze, SCREENSAVER_MAZE)
+        self.bg_mode_combo.addItem("静态水底背景 (低功耗模式)", SCREENSAVER_STATIC)
+        normalized_mode = normalize_screensaver_mode(background_mode)
+        idx = self.bg_mode_combo.findData(normalized_mode)
         self.bg_mode_combo.setCurrentIndex(max(idx, 0))
         self.bg_mode_combo.currentIndexChanged.connect(self._on_bg_mode_changed)
         cfg_grid.addWidget(self.bg_mode_combo, 3, 1, 1, 3)
 
         self.multi_monitor_checkbox = QCheckBox(
-            "所有屏幕均渲染水族馆背景（副屏仅显示纯净水族馆，关闭则显示护腰指南）"
+            "所有屏幕均显示屏保背景（副屏仅显示纯净屏保，关闭则显示护腰指南）"
         )
         self.multi_monitor_checkbox.setChecked(multi_monitor_aquarium)
         self.multi_monitor_checkbox.toggled.connect(
@@ -451,7 +465,7 @@ class ControlPanelWindow(QWidget):
             self.multi_monitor_checkbox.setChecked(multi_monitor_aquarium)
             self.multi_monitor_checkbox.blockSignals(False)
 
-        mode_idx = self.bg_mode_combo.findData(background_mode)
+        mode_idx = self.bg_mode_combo.findData(normalize_screensaver_mode(background_mode))
         if mode_idx >= 0 and self.bg_mode_combo.currentIndex() != mode_idx:
             self.bg_mode_combo.blockSignals(True)
             self.bg_mode_combo.setCurrentIndex(mode_idx)
@@ -483,12 +497,14 @@ class ControlPanelWindow(QWidget):
             self.countdown_label.setText(time_text if show_countdown else "守护中")
 
         self.progress_bar.setVisible(locked or show_countdown or warning_active)
-        if resolved_background == "video":
-            bg_desc = "背景源: aquarium.mp4 实景视频 + 实时 LCD 时钟"
-        elif resolved_background == "3d":
-            bg_desc = "背景源: 实时 3D 水族馆 (Qt Quick 3D + 焦散气泡柱)"
+        if resolved_background == SCREENSAVER_AQUARIUM:
+            bg_desc = "当前屏保: Marine Aquarium 3 (实时 3D 水族馆 + 焦散气泡柱)"
+        elif resolved_background == SCREENSAVER_MAZE:
+            bg_desc = "当前屏保: 3D Maze (经典三维迷宫 · 第一人称自动巡航)"
+        elif resolved_background == "video":
+            bg_desc = "当前屏保: aquarium.mp4 实景视频 (3D 不可用回退)"
         else:
-            bg_desc = "背景源: 深海护眼背景 (未检测到可用视频或 3D)"
+            bg_desc = "当前屏保: 静态水底背景 (低功耗 2D 护眼模式)"
         self.video_label.setText(bg_desc)
         self.progress_bar.setValue(max(0, min(1000, round(progress * 1000))))
         self.pause_btn.setText("继续计时" if paused else "暂停计时")

@@ -10,7 +10,8 @@ FocusScope {
 
     readonly property bool useAquariumMode: controller.multiMonitorAquarium
     readonly property bool useVideoLayer: useAquariumMode && controller.resolvedBackgroundMode === "video" && !videoFailed
-    readonly property bool use3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "3d" && !view3DFailed
+    readonly property bool useAquarium3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
+    readonly property bool useMaze3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "maze" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -27,12 +28,25 @@ FocusScope {
         event.accepted = true
     }
 
+    Connections {
+        target: controller
+        function onStateChanged() {
+            if (!controller.locked) {
+                keyGuard.videoFailed = false
+                keyGuard.view3DFailed = false
+            }
+        }
+    }
+
     function stopMedia() {
         if (typeof videoPlayer !== "undefined" && videoPlayer !== null) {
             videoPlayer.stop()
         }
         if (typeof aquarium3DLoader !== "undefined" && aquarium3DLoader !== null) {
             aquarium3DLoader.source = ""
+        }
+        if (typeof maze3DLoader !== "undefined" && maze3DLoader !== null) {
+            maze3DLoader.source = ""
         }
     }
 
@@ -69,7 +83,7 @@ FocusScope {
             id: aquarium3DLoader
             anchors.fill: parent
             asynchronous: true
-            active: controller.locked && keyGuard.use3DLayer
+            active: controller.locked && keyGuard.useAquarium3DLayer
             visible: active && status === Loader.Ready
             source: active ? "Aquarium3DView.qml" : ""
             onStatusChanged: {
@@ -101,6 +115,44 @@ FocusScope {
             property: "screenDevicePixelRatio"
             value: keyGuard.screenDevicePixelRatio
             when: aquarium3DLoader.status === Loader.Ready && aquarium3DLoader.item !== null
+        }
+
+        Loader {
+            id: maze3DLoader
+            anchors.fill: parent
+            asynchronous: true
+            active: controller.locked && keyGuard.useMaze3DLayer
+            visible: active && status === Loader.Ready
+            source: active ? "Maze3DView.qml" : ""
+            onStatusChanged: {
+                if (status === Loader.Error) {
+                    keyGuard.view3DFailed = true
+                    controller.report3DError("Failed to load Maze3DView.qml on secondary screen")
+                }
+            }
+        }
+
+        Connections {
+            target: maze3DLoader.item
+            ignoreUnknownSignals: true
+            function onRenderError(errorString) {
+                keyGuard.view3DFailed = true
+                controller.report3DError(errorString)
+            }
+        }
+
+        Binding {
+            target: maze3DLoader.item
+            property: "screenGeometry"
+            value: keyGuard.screenGeometry
+            when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
+        }
+
+        Binding {
+            target: maze3DLoader.item
+            property: "screenDevicePixelRatio"
+            value: keyGuard.screenDevicePixelRatio
+            when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
         }
     }
 
@@ -412,7 +464,7 @@ FocusScope {
                                 ? "当前处于【立马锁屏模式】，点击任意区域或下方按钮即可立即返回桌面。"
                                 : (controller.breakReadyToUnlock
                                     ? "本次护腰休息倒计时已结束，点击下方「解除锁屏」按钮即可结束锁屏并开始下一轮守护倒计时。"
-                                    : "主屏正在播放水族馆护眼画面。请利用这段时间活动腰椎与肩颈，倒计时结束后将播放提示音并等待你点击「解除锁屏」。")
+                                    : "主屏正在显示屏保护眼画面。请利用这段时间活动腰椎与肩颈，倒计时结束后将播放提示音并等待你点击「解除锁屏」。")
                             color: "#222222"
                             font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                             font.pixelSize: 13

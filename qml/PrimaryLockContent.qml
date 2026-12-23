@@ -11,7 +11,8 @@ FocusScope {
     property bool hudAutoRestoredForUnlock: false
 
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
-    readonly property bool use3DLayer: controller.resolvedBackgroundMode === "3d" && !view3DFailed
+    readonly property bool useAquarium3DLayer: controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
+    readonly property bool useMaze3DLayer: controller.resolvedBackgroundMode === "maze" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -37,6 +38,8 @@ FocusScope {
             if (!controller.locked) {
                 keyGuard.hudVisible = true
                 keyGuard.hudAutoRestoredForUnlock = false
+                keyGuard.videoFailed = false
+                keyGuard.view3DFailed = false
             } else if (controller.breakReadyToUnlock && !keyGuard.hudAutoRestoredForUnlock) {
                 keyGuard.hudVisible = true
                 keyGuard.hudAutoRestoredForUnlock = true
@@ -50,6 +53,9 @@ FocusScope {
         }
         if (typeof aquarium3DLoader !== "undefined" && aquarium3DLoader !== null) {
             aquarium3DLoader.source = ""
+        }
+        if (typeof maze3DLoader !== "undefined" && maze3DLoader !== null) {
+            maze3DLoader.source = ""
         }
     }
 
@@ -77,12 +83,12 @@ FocusScope {
         }
     }
 
-    // Lazy-loaded Qt Quick 3D real-time aquarium layer
+    // Lazy-loaded Qt Quick 3D real-time aquarium layer (Marine Aquarium 3)
     Loader {
         id: aquarium3DLoader
         anchors.fill: parent
         asynchronous: true
-        active: controller.locked && keyGuard.use3DLayer
+        active: controller.locked && keyGuard.useAquarium3DLayer
         visible: active && status === Loader.Ready
         source: active ? "Aquarium3DView.qml" : ""
         onStatusChanged: {
@@ -114,6 +120,45 @@ FocusScope {
         property: "screenDevicePixelRatio"
         value: keyGuard.screenDevicePixelRatio
         when: aquarium3DLoader.status === Loader.Ready && aquarium3DLoader.item !== null
+    }
+
+    // Lazy-loaded Qt Quick 3D classic Windows 95/98/XP 3D Maze layer
+    Loader {
+        id: maze3DLoader
+        anchors.fill: parent
+        asynchronous: true
+        active: controller.locked && keyGuard.useMaze3DLayer
+        visible: active && status === Loader.Ready
+        source: active ? "Maze3DView.qml" : ""
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                keyGuard.view3DFailed = true
+                controller.report3DError("Failed to load Maze3DView.qml")
+            }
+        }
+    }
+
+    Connections {
+        target: maze3DLoader.item
+        ignoreUnknownSignals: true
+        function onRenderError(errorString) {
+            keyGuard.view3DFailed = true
+            controller.report3DError(errorString)
+        }
+    }
+
+    Binding {
+        target: maze3DLoader.item
+        property: "screenGeometry"
+        value: keyGuard.screenGeometry
+        when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
+    }
+
+    Binding {
+        target: maze3DLoader.item
+        property: "screenDevicePixelRatio"
+        value: keyGuard.screenDevicePixelRatio
+        when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
     }
 
     // Click-anywhere exit layer in Instant Lock Mode
@@ -661,11 +706,13 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 8
-                    text: keyGuard.useVideoLayer
-                        ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
-                        : (keyGuard.use3DLayer && aquarium3DLoader.status === Loader.Ready
-                            ? "画布: Qt Quick 3D 实时水族馆 · 焦散与气泵气泡柱"
-                            : "画布: 深海护眼背景 · 实时时钟已叠加")
+                    text: keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
+                        ? "画布: 3D Maze 经典三维迷宫 · 第一人称自动巡航"
+                        : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
+                            ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
+                            : (keyGuard.useVideoLayer
+                                ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
+                                : "画布: 静态水底背景 (低功耗模式) · 实时时钟已叠加"))
                     color: "#4B473D"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 11

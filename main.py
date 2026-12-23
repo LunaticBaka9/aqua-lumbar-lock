@@ -54,9 +54,14 @@ from PySide6.QtWidgets import QApplication
 from control_panel import ControlPanelWindow
 from kde_lock_bridge import KdeScreenSaverBridge
 from settings_store import (
-    VALID_BACKGROUND_MODES,
+    DEFAULT_SCREENSAVER,
+    SCREENSAVER_AQUARIUM,
+    SCREENSAVER_MAZE,
+    SCREENSAVER_STATIC,
     AppSettings,
     load_settings,
+    normalize_screensaver_mode,
+    parse_screensaver_mode,
     save_settings,
 )
 from single_instance import (
@@ -107,10 +112,11 @@ class PomodoroController(QObject):
         warn_seconds: int = 60,
         *,
         show_countdown: bool = False,
-        background_mode: str = "video",
+        background_mode: str = DEFAULT_SCREENSAVER,
         multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         aquarium_world: object | None = None,
+        maze_world: object | None = None,
         screensaver_bridge: KdeScreenSaverBridge | None = None,
         use_subprocess_worker: bool = False,
         worker_mode: bool = False,
@@ -139,12 +145,11 @@ class PomodoroController(QObject):
         self._instant_mode = False
         self._break_ready_to_unlock = False
         self._show_countdown = bool(show_countdown)
-        self._background_mode = (
-            background_mode if background_mode in VALID_BACKGROUND_MODES else "video"
-        )
+        self._background_mode = normalize_screensaver_mode(background_mode)
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._aquarium_world = aquarium_world
+        self._maze_world = maze_world
         self._screensaver_bridge = screensaver_bridge
         self._system_locked = (
             bool(screensaver_bridge.system_locked)
@@ -286,21 +291,25 @@ class PomodoroController(QObject):
     def backgroundMode(self) -> str:
         return self._background_mode
 
+    @Property(str, notify=videoStateChanged)
+    def screensaver(self) -> str:
+        return self._background_mode
+
     @Property(bool, notify=videoStateChanged)
     def multiMonitorAquarium(self) -> bool:
         return self._multi_monitor_aquarium
 
     @Property(str, notify=videoStateChanged)
     def resolvedBackgroundMode(self) -> str:
-        video_ready = self._use_video and not self._video_failed
         q3d_ready = self._quick3d_available and not self._quick3d_failed
-        if self._background_mode == "3d":
-            if q3d_ready:
-                return "3d"
-            return "video" if video_ready else "none"
-        if video_ready:
-            return "video"
-        return "3d" if q3d_ready else "none"
+        if self._background_mode == SCREENSAVER_STATIC:
+            return SCREENSAVER_STATIC
+        if self._background_mode == SCREENSAVER_MAZE:
+            return SCREENSAVER_MAZE if q3d_ready else SCREENSAVER_STATIC
+        if q3d_ready:
+            return SCREENSAVER_AQUARIUM
+        video_ready = self._use_video and not self._video_failed
+        return "video" if video_ready else SCREENSAVER_STATIC
 
     @Property(str, notify=videoStateChanged)
     def videoUrl(self) -> str:
@@ -411,6 +420,7 @@ class PomodoroController(QObject):
                 break_seconds=self.break_seconds,
                 warn_seconds=self.warn_seconds,
                 show_countdown=self._show_countdown,
+                screensaver=self._background_mode,
                 background_mode=self._background_mode,
                 multi_monitor_aquarium=self._multi_monitor_aquarium,
             )
@@ -428,21 +438,26 @@ class PomodoroController(QObject):
 
     @Slot(str)
     def setBackgroundMode(self, mode: str) -> None:
-        if self._locked or mode not in VALID_BACKGROUND_MODES:
+        normalized = parse_screensaver_mode(mode)
+        if self._locked or normalized is None:
             return
-        if mode == self._background_mode:
+        if normalized == self._background_mode:
             return
-        self._background_mode = mode
+        self._background_mode = normalized
         self._video_failed = False
         self._quick3d_failed = False
         self._save_current_settings()
         self._refresh_video_source()
         self._update_ui()
         logger.info(
-            "Updated background mode: %s (resolved=%s)",
+            "Updated screensaver mode: %s (resolved=%s)",
             self._background_mode,
             self.resolvedBackgroundMode,
         )
+
+    @Slot(str)
+    def setScreensaver(self, mode: str) -> None:
+        self.setBackgroundMode(mode)
 
     @Slot(bool)
     def setMultiMonitorAquarium(self, enabled: bool) -> None:
@@ -563,15 +578,22 @@ class PomodoroController(QObject):
 
     @Slot(str)
     def report3DError(self, error_string: str) -> None:
-        logger.warning(
-            "Qt Quick 3D aquarium unavailable (%s); falling back to %s.",
-            error_string,
+        fallback_desc = (
             "aquarium.mp4"
-            if (self._use_video and not self._video_failed)
-            else "deep-ocean backdrop",
+            if (
+                self._background_mode == SCREENSAVER_AQUARIUM
+                and self._use_video
+                and not self._video_failed
+            )
+            else "static underwater backdrop"
+        )
+        logger.warning(
+            "Qt Quick 3D screensaver unavailable (%s); falling back to %s.",
+            error_string,
+            fallback_desc,
         )
         self._quick3d_failed = True
-        self._sync_aquarium_world()
+        self._sync_3d_worlds()
         self.videoStateChanged.emit()
         self._update_ui()
 
@@ -705,7 +727,7 @@ class PomodoroController(QObject):
 
         if self._screensaver_bridge is not None:
             reason = (
-                "水族馆锁屏展示中，暂缓系统屏保"
+                "屏保锁屏展示中，暂缓系统屏保"
                 if instant
                 else "护腰强制休息锁屏中，暂缓系统屏保"
             )
@@ -714,6 +736,13 @@ class PomodoroController(QObject):
         self._video_failed = False
         self._quick3d_failed = False
         self._refresh_video_source()
+
+        if (
+            not self.use_subprocess_worker
+            and self._maze_world is not None
+            and self.resolvedBackgroundMode == SCREENSAVER_MAZE
+        ):
+            self._maze_world.regenerate_maze(initial_fade=False)
 
         if self.use_subprocess_worker:
             self._launch_lock_worker(instant=instant)
@@ -753,7 +782,7 @@ class PomodoroController(QObject):
                 "--lock-worker",
                 "--break-seconds",
                 str(self.break_seconds),
-                "--background-mode",
+                "--screensaver",
                 self._background_mode,
                 "--multi-monitor-aquarium"
                 if self._multi_monitor_aquarium
@@ -782,9 +811,7 @@ class PomodoroController(QObject):
             early = exit_code != EXIT_CODE_NORMAL_COMPLETE
             self._finish_break(early=early, snoozed=False)
 
-    def _sync_aquarium_world(self) -> None:
-        if self._aquarium_world is None:
-            return
+    def _sync_3d_worlds(self) -> None:
         screens = QGuiApplication.screens()
         rects = [
             (
@@ -795,16 +822,26 @@ class PomodoroController(QObject):
             )
             for s in screens
         ]
-        self._aquarium_world.configure_topology(
-            rects, multi_monitor=self._multi_monitor_aquarium
-        )
-        self._aquarium_world.set_running(
-            self._locked and self.resolvedBackgroundMode == "3d"
-        )
+        resolved = self.resolvedBackgroundMode
+        if self._aquarium_world is not None:
+            self._aquarium_world.configure_topology(
+                rects, multi_monitor=self._multi_monitor_aquarium
+            )
+            self._aquarium_world.set_running(
+                self._locked and resolved == SCREENSAVER_AQUARIUM
+            )
+        if self._maze_world is not None:
+            self._maze_world.configure_topology(
+                rects, multi_monitor=self._multi_monitor_aquarium
+            )
+            self._maze_world.set_running(self._locked and resolved == SCREENSAVER_MAZE)
+
+    def _sync_aquarium_world(self) -> None:
+        self._sync_3d_worlds()
 
     def _create_and_show_lock_windows(self) -> None:
         self._destroy_lock_windows()
-        self._sync_aquarium_world()
+        self._sync_3d_worlds()
         screens = QGuiApplication.screens()
         primary = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
 
@@ -846,7 +883,10 @@ class PomodoroController(QObject):
 
     @Slot()
     def _check_primary_rhi_support(self) -> None:
-        if self.resolvedBackgroundMode != "3d" or not self._lock_windows:
+        if (
+            self.resolvedBackgroundMode not in (SCREENSAVER_AQUARIUM, SCREENSAVER_MAZE)
+            or not self._lock_windows
+        ):
             return
         win = self._lock_windows[0]
         try:
@@ -862,6 +902,8 @@ class PomodoroController(QObject):
     def _destroy_lock_windows(self) -> None:
         if self._aquarium_world is not None:
             self._aquarium_world.set_running(False)
+        if self._maze_world is not None:
+            self._maze_world.set_running(False)
         for win in self._lock_windows:
             try:
                 if self._is_x11:
@@ -966,6 +1008,15 @@ class PomodoroController(QObject):
             self._screensaver_bridge.shutdown()
 
 
+def _parse_screensaver_cli_arg(value: str) -> str:
+    parsed = parse_screensaver_mode(value)
+    if parsed is None:
+        raise argparse.ArgumentTypeError(
+            f"不支持的屏保模式: {value!r}（可选: aquarium / maze / static，兼容旧值 3d / video / none）"
+        )
+    return parsed
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Aqua Lumbar Lock — Windows XP style forced Pomodoro break locker"
@@ -1019,16 +1070,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="禁用系统托盘图标",
     )
     parser.add_argument(
-        "--background-mode",
-        choices=VALID_BACKGROUND_MODES,
+        "--screensaver",
+        type=_parse_screensaver_cli_arg,
         default=None,
-        help="背景渲染模式: video / 3d",
+        metavar="{aquarium,maze,static}",
+        help="选择屏保: aquarium (Marine Aquarium 3) / maze (3D Maze) / static (静态水底背景)",
+    )
+    parser.add_argument(
+        "--background-mode",
+        type=_parse_screensaver_cli_arg,
+        default=None,
+        metavar="{aquarium,maze,static,3d,video,none}",
+        help="兼容旧版参数，等同于 --screensaver",
+    )
+    parser.add_argument(
+        "--multi-monitor-screensaver",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="所有屏幕（含副屏）均显示纯净屏保背景（可用 --no-multi-monitor-screensaver 关闭）",
     )
     parser.add_argument(
         "--multi-monitor-aquarium",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="所有屏幕（含副屏）均渲染纯水族馆背景（可用 --no-multi-monitor-aquarium 关闭）",
+        help="兼容旧版参数，等同于 --multi-monitor-screensaver",
     )
     parser.add_argument(
         "--check",
@@ -1081,27 +1146,35 @@ def main() -> int:
 
     quick3d_ready = supports_quick3d()
     aquarium_world = None
+    maze_world = None
     if quick3d_ready:
         try:
             from aquarium_3d import AquariumWorldState, register_quick3d_types
+            from maze_3d import MazeWorldState, register_maze_quick3d_types
 
             register_quick3d_types()
+            register_maze_quick3d_types()
             aquarium_world = AquariumWorldState(parent=app)
+            maze_world = MazeWorldState(parent=app)
         except (ImportError, RuntimeError) as exc:
             logger.warning("Failed to initialize Qt Quick 3D types: %s", exc)
             quick3d_ready = False
             aquarium_world = None
+            maze_world = None
 
-    bg_mode = (
-        args.background_mode
-        if args.background_mode is not None
-        else settings.background_mode
-    )
-    multi_monitor_aquarium = (
-        args.multi_monitor_aquarium
-        if args.multi_monitor_aquarium is not None
-        else settings.multi_monitor_aquarium
-    )
+    if args.screensaver is not None:
+        bg_mode = args.screensaver
+    elif args.background_mode is not None:
+        bg_mode = args.background_mode
+    else:
+        bg_mode = settings.screensaver
+
+    if args.multi_monitor_screensaver is not None:
+        multi_monitor_aquarium = args.multi_monitor_screensaver
+    elif args.multi_monitor_aquarium is not None:
+        multi_monitor_aquarium = args.multi_monitor_aquarium
+    else:
+        multi_monitor_aquarium = settings.multi_monitor_aquarium
 
     direct_lock = args.lock_worker or args.lock_now or args.instant_lock or args.check
     screensaver_bridge = KdeScreenSaverBridge(
@@ -1118,6 +1191,7 @@ def main() -> int:
         multi_monitor_aquarium=multi_monitor_aquarium,
         quick3d_available=quick3d_ready,
         aquarium_world=aquarium_world,
+        maze_world=maze_world,
         screensaver_bridge=screensaver_bridge,
         use_subprocess_worker=not direct_lock,
         worker_mode=args.lock_worker,
@@ -1126,8 +1200,11 @@ def main() -> int:
     engine.rootContext().setContextProperty("controller", controller)
     if aquarium_world is not None:
         engine.rootContext().setContextProperty("aquariumWorld", aquarium_world)
-        app.screenAdded.connect(lambda _s: controller._sync_aquarium_world())
-        app.screenRemoved.connect(lambda _s: controller._sync_aquarium_world())
+    if maze_world is not None:
+        engine.rootContext().setContextProperty("mazeWorld", maze_world)
+    if aquarium_world is not None or maze_world is not None:
+        app.screenAdded.connect(lambda _s: controller._sync_3d_worlds())
+        app.screenRemoved.connect(lambda _s: controller._sync_3d_worlds())
     app.aboutToQuit.connect(controller.shutdown)
     if instance_guard is not None:
         instance_guard.set_handlers(
