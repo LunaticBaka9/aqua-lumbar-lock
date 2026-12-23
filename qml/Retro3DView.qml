@@ -58,9 +58,10 @@ Item {
     readonly property string slotRimCool: world
         ? (isPrimaryScreen ? world.logo0RimCoolColor : world.logo1RimCoolColor)
         : "#A8C8FF"
-    readonly property vector3d slotLogoPos: world
-        ? (isPrimaryScreen ? world.logo0Position : world.logo1Position)
-        : Qt.vector3d(0, 0, 0)
+    readonly property vector3d slotCameraPos: world
+        ? (isPrimaryScreen ? world.camera0Position : world.camera1Position)
+        : Qt.vector3d(0, 0, 312)
+    readonly property vector3d slotLogoPos: Qt.vector3d(0, 0, 0)
     readonly property vector3d slotLogoRot: world
         ? (isPrimaryScreen ? world.logo0Rotation : world.logo1Rotation)
         : Qt.vector3d(0, 0, 0)
@@ -113,49 +114,49 @@ Item {
             tonemapMode: SceneEnvironment.TonemapModeLinear
         }
 
-        // Independent centered PerspectiveCamera per monitor (automatic aspect/proportion harmony)
+        // Independent centered PerspectiveCamera per monitor (48° FOV, logo spans ~58-60% width)
         PerspectiveCamera {
             id: mainCamera
-            position: root.world ? root.world.cameraPosition : Qt.vector3d(0, 0, 485)
-            fieldOfView: 44
+            position: root.slotCameraPos
+            fieldOfView: root.world ? root.world.cameraFov : 48
             clipNear: 10
             clipFar: 2600
         }
 
-        // 1. Clean frontal key light + subtle ambient so logo face & bevels read boldly on pure black
+        // 1. Clean frontal key light + subtle ambient (illuminates front cap at 0° & back cap at 180°)
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-18, -14, 0)
+            eulerRotation: Qt.vector3d(-16, -12, 0)
             color: "#FFFFFF"
-            brightness: 1.55
-            ambientColor: "#262830"
+            brightness: 1.65
+            ambientColor: "#2C2E38"
         }
 
-        // 2. Steep upper-right specular kicker: drives razor-sharp white glints across 45-deg chrome bevels
+        // 2. Steep upper-right specular kicker: razor-sharp white glints across 45-deg chrome bevels
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-46, 36, 0)
-            color: "#FFF8F0"
-            brightness: 1.95
+            eulerRotation: Qt.vector3d(-44, 34, 0)
+            color: "#FFF8F2"
+            brightness: 2.05
         }
 
-        // 3. Cool left-side metallic rim light: highlights left extruded chrome sidewalls
+        // 3. Steep upper-left specular kicker: symmetric glint sweep when sidewalls & bevels rotate past 90°/270°
         DirectionalLight {
-            eulerRotation: Qt.vector3d(12, -118, 0)
+            eulerRotation: Qt.vector3d(-32, -48, 0)
+            color: "#F2F7FF"
+            brightness: 1.35
+        }
+
+        // 4. Cool left-side metallic rim light: highlights left extruded chrome sidewalls
+        DirectionalLight {
+            eulerRotation: Qt.vector3d(10, -108, 0)
             color: root.slotRimCool
             brightness: 1.45
         }
 
-        // 4. Warm theme-tinted right-side rim light: gives rose/pink 90s chrome edge sheen
+        // 5. Warm theme-tinted right-side rim light: gives rose/pink 90s chrome edge sheen
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-16, 122, 0)
+            eulerRotation: Qt.vector3d(-12, 112, 0)
             color: root.slotRimWarm
             brightness: 1.50
-        }
-
-        // 5. Rear fill light so back side & back 45-deg bevel gleam during Spin / Tumble
-        DirectionalLight {
-            eulerRotation: Qt.vector3d(20, 180, 0)
-            color: "#E8EEF8"
-            brightness: 1.05
         }
 
         // Shared logo texture instance for front & back caps

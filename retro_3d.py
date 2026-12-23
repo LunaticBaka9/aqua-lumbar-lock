@@ -9,8 +9,10 @@ extruded solid meshes with:
 - Thick extruded metallic sidewalls (~17% of logo height) + 45-degree chamfered front/back
   bevels split into an independent Chrome/Silver sub-mesh with angle-split smooth/hard normals
 - Local .npz binary cache under assets/logos/.cache/ keyed by source mtime, size & version
-- Classic Windows 3D Text motion styles (See-Saw / Spin / Wobble / Tumble) + independent
-  per-screen centered PerspectiveCamera & bounce space (dual-screen Neuro-sama + Evil Neuro sister pairing)
+- Classic Windows 95/98 3D Text centered pure Y-axis 360° Spin (~5.3s/rev default) plus
+  See-Saw / Wobble / Tumble (F10), permanently locked at screen center (0, 0, 0) with zero drift
+- Independent per-screen centered PerspectiveCamera (48° FOV, ~58-60% screen width) with
+  dual-screen Neuro-sama + Evil Neuro sister pairing and staggered Y-axis phase (+105°)
 - F9 (dual-screen: swap Neuro/Evil; single-screen: toggle), F10 (cycle rotation style), F8 (Native / VGA 640x480)
 """
 
@@ -41,7 +43,7 @@ from platform_compat import resolve_resource
 
 logger = logging.getLogger("aqua-lumbar-lock.retro3d")
 
-_MESH_CACHE_VERSION = 3
+_MESH_CACHE_VERSION = 4
 _WORK_MAX_DIM = 384
 _MIN_COMPONENT_AREA = 12  # Filters 1-3px dust while keeping all floating stars & gears
 _ALPHA_THRESHOLD = 96
@@ -79,11 +81,16 @@ LOGO_SPECS: tuple[dict, ...] = (
 )
 
 MOTION_MODES: tuple[dict[str, str], ...] = (
+    {"id": "spin", "name": "Spin (经典原地自转)"},
     {"id": "seesaw", "name": "See-Saw (经典摇摆)"},
-    {"id": "spin", "name": "Spin (持续自转)"},
     {"id": "wobble", "name": "Wobble (立体扭动)"},
     {"id": "tumble", "name": "Tumble (全轴翻滚)"},
 )
+
+# Constant upright Y-axis angular speed for classic 3D Text Spin: 360° / 68°/s ~= 5.29s per rev
+_SPIN_DEG_PER_SEC = 68.0
+_SECONDARY_PHASE_OFFSET_DEG = 105.0
+_CAMERA_FOV_Y_DEG = 48.0
 
 
 # =============================================================================
@@ -841,14 +848,29 @@ def _build_extruded_logo_meshes_uncached(png_path: Path) -> dict[str, object]:
             parent_idx = min(enclosing, key=lambda idx: outer_areas[idx])
             outer_holes[parent_idx].append(hole)
 
-    # Coordinate normalization: fit height = _LOGO_WORLD_HEIGHT, center at (0, 0)
-    world_scale = _LOGO_WORLD_HEIGHT / float(nh)
-    half_w_px = nw * 0.5
-    half_h_px = nh * 0.5
+    # Exact geometric AABB centering so rotation around (0, 0, 0) has zero eccentric wobble
+    all_outer_pts = [pt for ol in outer_loops for pt in ol]
+    if all_outer_pts:
+        px_min = min(p[0] for p in all_outer_pts)
+        px_max = max(p[0] for p in all_outer_pts)
+        py_min = min(p[1] for p in all_outer_pts)
+        py_max = max(p[1] for p in all_outer_pts)
+        cx_px = 0.5 * (px_min + px_max)
+        cy_px = 0.5 * (py_min + py_max)
+        span_w_px = max(1.0, px_max - px_min)
+        span_h_px = max(1.0, py_max - py_min)
+    else:
+        cx_px = nw * 0.5
+        cy_px = nh * 0.5
+        span_w_px = float(nw)
+        span_h_px = float(nh)
+
+    # Coordinate normalization: fit exact silhouette height = _LOGO_WORLD_HEIGHT, centered at (0, 0, 0)
+    world_scale = _LOGO_WORLD_HEIGHT / span_h_px
     half_depth = _EXTRUDE_DEPTH * 0.5
 
     def _px_to_world(px: float, py: float) -> tuple[float, float]:
-        return ((px - half_w_px) * world_scale, (py - half_h_px) * world_scale)
+        return ((px - cx_px) * world_scale, (py - cy_px) * world_scale)
 
     def _px_to_uv(px: float, py: float) -> tuple[float, float]:
         # py is Y-up in [0..nh]; QtQuick3D Texture v=0 is image bottom, v=1 is image top -> direct py/nh!
@@ -928,8 +950,10 @@ def _build_extruded_logo_meshes_uncached(png_path: Path) -> dict[str, object]:
                 is_hole=True,
             )
 
-    world_half_w = half_w_px * world_scale + _BEVEL_SIZE * 2.0
-    world_half_h = half_h_px * world_scale + _BEVEL_SIZE * 2.0
+    world_w = span_w_px * world_scale + _BEVEL_SIZE * 2.0
+    world_h = _LOGO_WORLD_HEIGHT + _BEVEL_SIZE * 2.0
+    world_half_w = world_w * 0.5
+    world_half_h = world_h * 0.5
     world_half_d = half_depth + 1.0
     bmin = (-world_half_w, -world_half_h, -world_half_d)
     bmax = (world_half_w, world_half_h, world_half_d)
@@ -949,8 +973,8 @@ def _build_extruded_logo_meshes_uncached(png_path: Path) -> dict[str, object]:
         "cap_tris": cap_tris,
         "side_tris": side_tris,
         "total_tris": cap_tris + side_tris,
-        "world_width": nw * world_scale,
-        "world_height": _LOGO_WORLD_HEIGHT,
+        "world_width": world_w,
+        "world_height": world_h,
     }
 
 
@@ -1066,12 +1090,13 @@ def _configure_std_attributes(geom: QQuick3DGeometry) -> None:
 
 
 class Retro3DWorldState(QObject):
-    """Shared Retro 3D mesh store & dual-screen sister-paired independent motion controller.
+    """Shared Retro 3D mesh store & dual-screen centered sister-paired rotation controller.
 
     - Dual-screen mode: Primary & Secondary screens run independent centered PerspectiveCameras
-      and independent bounce/phase trajectories paired as (Neuro-sama <-> Evil Neuro).
+      aimed strictly at (0, 0, 0), paired as (Neuro-sama <-> Evil Neuro) with staggered Y phase.
     - Single-screen mode: Randomly chooses Evil Neuro or Neuro-sama on startup.
-    - Both screens share the exact same cached 3D mesh buffers (zero redundant PNG parsing).
+    - Default motion: Classic Windows 95/98 3D Text pure Y-axis constant 360° Spin (~5.3s/rev),
+      permanently locked at screen center (0, 0, 0) with zero translation or wall bounce.
     """
 
     frameUpdated = Signal()
@@ -1086,19 +1111,15 @@ class Retro3DWorldState(QObject):
         self._mesh_revision = 0
         self._topology_revision = 0
         self._is_multi_monitor = False
-        self._cam_z = 485.0
 
-        # Independent screen aspect ratios for slot 0 (primary) & slot 1 (secondary)
+        # Independent screen aspect ratios & calibrated camera distances for slot 0 & slot 1
         self._screen_aspects: list[float] = [16.0 / 10.0, 16.0 / 9.0]
-        self._drift_bounds: list[tuple[float, float, float, float]] = [
-            (-150.0, 150.0, -78.0, 78.0),
-            (-175.0, 175.0, -78.0, 78.0),
-        ]
+        self._slot_cam_z: list[float] = [312.0, 290.0]
 
         # Sister pairing: slot 0 gets random logo, slot 1 gets the opposite sister
         first_idx = self._rng.randrange(len(LOGO_SPECS))
         self._slot_logo_indices: list[int] = [first_idx, 1 - first_idx]
-        self._motion_index = 0  # Default: See-Saw
+        self._motion_index = 0  # Default: Spin (pure upright Y-axis 360° constant rotation)
         self._vga_mode = False  # F8 toggles Native Sharp <-> Classic VGA 640x480
 
         # Shared logo mesh & GPU buffer cache (parsed/loaded once across both screens)
@@ -1111,26 +1132,12 @@ class Retro3DWorldState(QObject):
                 QUrl.fromLocalFile(str(p.resolve())).toString() if p.is_file() else ""
             )
 
-        # Independent per-screen drift, bounce & phase state (slot 0 = primary, slot 1 = secondary)
-        self._slots: list[dict] = [
-            {
-                "pos_x": 0.0,
-                "pos_y": 0.0,
-                "vel_x": 38.0,
-                "vel_y": 21.0,
-                "phase": 0.0,
-                "pos": QVector3D(0.0, 0.0, 0.0),
-                "rot": QVector3D(0.0, 0.0, 0.0),
-            },
-            {
-                "pos_x": 36.0,
-                "pos_y": -18.0,
-                "vel_x": -33.0,
-                "vel_y": 25.0,
-                "phase": 2.05,  # Natural organic phase offset so sisters never mirror-sync
-                "pos": QVector3D(36.0, -18.0, 0.0),
-                "rot": QVector3D(0.0, 0.0, 0.0),
-            },
+        # Strictly centered origin (0, 0, 0) for both slots; slot 1 offset by +105° Y phase
+        self._origin = QVector3D(0.0, 0.0, 0.0)
+        self._slot_phase_deg: list[float] = [0.0, _SECONDARY_PHASE_OFFSET_DEG]
+        self._slot_rots: list[QVector3D] = [
+            QVector3D(0.0, 0.0, 0.0),
+            QVector3D(0.0, _SECONDARY_PHASE_OFFSET_DEG, 0.0),
         ]
 
         # Brief unobtrusive corner toast on F9 / F10 / F8
@@ -1146,8 +1153,8 @@ class Retro3DWorldState(QObject):
         # Pre-load both logos from cache (or build once) so F9 swaps & dual screens are instant
         for i in range(len(LOGO_SPECS)):
             self._ensure_logo_loaded(i)
-        self._recompute_all_bounds()
-        self._reset_slot_motions()
+        self._recompute_camera_distances()
+        self._update_slot_rotations()
 
     def _ensure_logo_loaded(self, idx: int) -> dict[str, object] | None:
         i = int(idx) % len(LOGO_SPECS)
@@ -1241,47 +1248,37 @@ class Retro3DWorldState(QObject):
             self._screen_aspects[1] = self._screen_aspects[0]
             self._is_multi_monitor = False
 
-        self._recompute_all_bounds()
+        self._recompute_camera_distances()
         self._topology_revision += 1
         self.topologyChanged.emit()
         self.frameUpdated.emit()
 
-    def _recompute_all_bounds(self) -> None:
-        """Compute independent z=0 bounce bounds for each monitor's centered PerspectiveCamera."""
-        fov_y_rad = math.radians(44.0)
-        half_vis_h = self._cam_z * math.tan(fov_y_rad * 0.5)
+    def _recompute_camera_distances(self) -> None:
+        """Calibrate each screen's PerspectiveCamera Z so frontal logo spans ~58-60% of screen width.
+
+        Guarantees strong 48° perspective depth while keeping near corners & floating stars
+        comfortably inside the viewport at all rotation angles (never clipped).
+        """
+        tan_half_y = math.tan(math.radians(_CAMERA_FOV_Y_DEG * 0.5))
+        target_width_frac = 0.60
         for slot_idx in range(2):
             logo_idx = self._slot_logo_indices[slot_idx]
             mesh = self._ensure_logo_loaded(logo_idx)
-            logo_half_w = (float(mesh["world_width"]) * 0.50) if mesh else 132.0
-            logo_half_h = (float(mesh["world_height"]) * 0.54) if mesh else 82.0
-            half_vis_w = half_vis_h * self._screen_aspects[slot_idx]
+            w_logo = float(mesh["world_width"]) if mesh else 264.0
+            h_logo = float(mesh["world_height"]) if mesh else 155.0
+            aspect = self._screen_aspects[slot_idx]
 
-            # Keep rotating 3D beveled logo comfortably inside its own monitor's frame
-            pad_x = logo_half_w + 18.0
-            pad_y = logo_half_h + 18.0
-            bx = max(0.0, half_vis_w - pad_x)
-            by = max(0.0, half_vis_h - pad_y)
-            self._drift_bounds[slot_idx] = (-bx, bx, -by, by)
+            # Distance for logo frontal width == ~60% of screen width at z=0
+            d_width = w_logo / (target_width_frac * 2.0 * tan_half_y * aspect)
+            # Safety floor so near-edge perspective during 45° Spin never clips top/bottom
+            d_height_safe = (h_logo * 0.5 + 12.0) / tan_half_y + w_logo * 0.30
+            self._slot_cam_z[slot_idx] = max(d_width, d_height_safe)
 
-    def _reset_slot_motions(self) -> None:
-        for slot_idx, st in enumerate(self._slots):
-            bx0, bx1, by0, by1 = self._drift_bounds[slot_idx]
-            if slot_idx == 0:
-                st["pos_x"] = 0.0
-                st["pos_y"] = 0.0
-                st["phase"] = 0.0
-                vx_mag, vy_mag = 38.0, 21.0
-            else:
-                # Independent starting spot & staggered phase on secondary screen
-                st["pos_x"] = max(bx0, min(bx1, self._rng.choice((-1.0, 1.0)) * min(48.0, bx1 * 0.35)))
-                st["pos_y"] = max(by0, min(by1, self._rng.choice((-1.0, 1.0)) * min(24.0, by1 * 0.35)))
-                st["phase"] = self._rng.uniform(1.6, 2.7)
-                vx_mag, vy_mag = 33.0, 25.0
-            st["vel_x"] = self._rng.choice((-1.0, 1.0)) * vx_mag
-            st["vel_y"] = self._rng.choice((-1.0, 1.0)) * vy_mag
-            st["pos"] = QVector3D(st["pos_x"], st["pos_y"], 0.0)
-            st["rot"] = self._compute_rotation(self._elapsed + st["phase"])
+    def _update_slot_rotations(self) -> None:
+        for slot_idx in range(2):
+            self._slot_rots[slot_idx] = self._compute_rotation(
+                self._elapsed, self._slot_phase_deg[slot_idx]
+            )
 
     def _show_toast(self, text: str, duration: float = 1.35) -> None:
         self._toast_text = text
@@ -1298,24 +1295,27 @@ class Retro3DWorldState(QObject):
 
     @Slot()
     def start_session(self, *, randomize_logo: bool = True) -> None:
-        """Start Retro 3D: pair Neuro-sama & Evil Neuro across dual screens (random 50/50 side)."""
+        """Start Retro 3D: pair Neuro-sama & Evil Neuro centered at (0,0,0) in default Spin mode."""
         if randomize_logo:
             first_idx = self._rng.randrange(len(LOGO_SPECS))
             self._slot_logo_indices = [first_idx, 1 - first_idx]
         for idx in self._slot_logo_indices:
             self._ensure_logo_loaded(idx)
-        self._recompute_all_bounds()
+        self._recompute_camera_distances()
         self._elapsed = 0.0
         self._toast_timer = 0.0
         self._toast_opacity = 0.0
-        self._reset_slot_motions()
+        self._update_slot_rotations()
         self._mesh_revision += 1
         self.logoChanged.emit()
+        self.topologyChanged.emit()
         self.frameUpdated.emit()
         logger.info(
-            "Retro 3D session started: primary=%s, secondary=%s, multi=%s, motion=%s",
+            "Retro 3D session started: primary=%s (camZ=%.1f), secondary=%s (camZ=%.1f), multi=%s, motion=%s",
             self._logo_name_for(0),
+            self._slot_cam_z[0],
             self._logo_name_for(1),
+            self._slot_cam_z[1],
             self._is_multi_monitor,
             self.motionModeName,
         )
@@ -1325,7 +1325,7 @@ class Retro3DWorldState(QObject):
         """F9: Swap primary/secondary sisters in dual-screen mode, or toggle logo in single-screen."""
         new_primary = (self._slot_logo_indices[0] + 1) % len(LOGO_SPECS)
         self._slot_logo_indices = [new_primary, 1 - new_primary]
-        self._recompute_all_bounds()
+        self._recompute_camera_distances()
         self._mesh_revision += 1
         if self._is_multi_monitor:
             self._show_toast(
@@ -1334,12 +1334,14 @@ class Retro3DWorldState(QObject):
         else:
             self._show_toast(f"Retro 3D · {self._logo_name_for(0)}")
         self.logoChanged.emit()
+        self.topologyChanged.emit()
         self.frameUpdated.emit()
 
     @Slot()
     def cycleMotionMode(self) -> None:
-        """F10: Sync-cycle rotation style across both screens (keeping independent phases/paths)."""
+        """F10: Sync-cycle centered rotation styles (Spin -> See-Saw -> Wobble -> Tumble)."""
         self._motion_index = (self._motion_index + 1) % len(MOTION_MODES)
+        self._update_slot_rotations()
         self._show_toast(f"Motion · {self.motionModeName}")
         self.modeChanged.emit()
         self.frameUpdated.emit()
@@ -1356,24 +1358,27 @@ class Retro3DWorldState(QObject):
         self.frameUpdated.emit()
         return self._vga_mode
 
-    def _compute_rotation(self, t: float) -> QVector3D:
+    def _compute_rotation(self, t: float, phase_deg: float) -> QVector3D:
         mode_id = MOTION_MODES[self._motion_index]["id"]
+        phase_rad = math.radians(phase_deg)
+        if mode_id == "spin":
+            # Classic Windows 95/98 3D Text: pure upright constant-speed 360° Y-axis rotation
+            yaw = (t * _SPIN_DEG_PER_SEC + phase_deg) % 360.0
+            return QVector3D(0.0, yaw, 0.0)
         if mode_id == "seesaw":
-            yaw = math.sin(t * 0.85) * 46.0
-            pitch = math.sin(t * 0.56 + 0.55) * 14.0
-            roll = math.sin(t * 0.42) * 4.5
-        elif mode_id == "spin":
-            yaw = (t * 44.0) % 360.0
-            pitch = math.sin(t * 0.48) * 16.0
-            roll = math.cos(t * 0.36) * 6.5
-        elif mode_id == "wobble":
-            yaw = math.sin(t * 0.92) * 40.0
-            pitch = math.sin(t * 1.84) * 24.0
-            roll = math.cos(t * 0.92) * 16.0
-        else:
-            yaw = (t * 36.0) % 360.0
-            pitch = (t * 24.0) % 360.0
-            roll = (t * 17.0) % 360.0
+            yaw = math.sin(t * 0.90 + phase_rad) * 48.0
+            pitch = math.sin(t * 0.58 + phase_rad + 0.55) * 12.0
+            roll = math.sin(t * 0.42 + phase_rad) * 4.0
+            return QVector3D(pitch, yaw, roll)
+        if mode_id == "wobble":
+            yaw = math.sin(t * 0.95 + phase_rad) * 42.0
+            pitch = math.sin(t * 1.90 + phase_rad * 2.0) * 22.0
+            roll = math.cos(t * 0.95 + phase_rad) * 14.0
+            return QVector3D(pitch, yaw, roll)
+        # Tumble: centered smooth multi-axis tumbling
+        yaw = (t * 42.0 + phase_deg) % 360.0
+        pitch = (t * 28.0 + phase_deg * 0.65) % 360.0
+        roll = (t * 19.0 + phase_deg * 0.40) % 360.0
         return QVector3D(pitch, yaw, roll)
 
     def _on_tick(self) -> None:
@@ -1381,7 +1386,7 @@ class Retro3DWorldState(QObject):
 
     @Slot(float)
     def step(self, dt: float) -> None:
-        """Advance independent bounce drift & staggered 3D rotation for both screen slots."""
+        """Advance pure centered 3D rotation for both screen slots & corner toast fade."""
         safe_dt = max(0.0, min(0.1, float(dt)))
         self._elapsed += safe_dt
 
@@ -1397,36 +1402,7 @@ class Retro3DWorldState(QObject):
         else:
             self._toast_opacity = 0.0
 
-        for slot_idx, st in enumerate(self._slots):
-            bx0, bx1, by0, by1 = self._drift_bounds[slot_idx]
-            st["pos_x"] += st["vel_x"] * safe_dt
-            st["pos_y"] += st["vel_y"] * safe_dt
-
-            if bx1 > bx0 + 1.0:
-                if st["pos_x"] < bx0:
-                    st["pos_x"] = bx0
-                    st["vel_x"] = abs(st["vel_x"])
-                elif st["pos_x"] > bx1:
-                    st["pos_x"] = bx1
-                    st["vel_x"] = -abs(st["vel_x"])
-            else:
-                st["pos_x"] = 0.0
-
-            if by1 > by0 + 1.0:
-                if st["pos_y"] < by0:
-                    st["pos_y"] = by0
-                    st["vel_y"] = abs(st["vel_y"])
-                elif st["pos_y"] > by1:
-                    st["pos_y"] = by1
-                    st["vel_y"] = -abs(st["vel_y"])
-            else:
-                st["pos_y"] = 0.0
-
-            t_local = self._elapsed + st["phase"]
-            pos_z = math.sin(t_local * 0.45) * 14.0
-            st["pos"] = QVector3D(st["pos_x"], st["pos_y"], pos_z)
-            st["rot"] = self._compute_rotation(t_local)
-
+        self._update_slot_rotations()
         self.frameUpdated.emit()
 
     # ---- Qt Properties (Per-Slot 0=Primary / 1=Secondary) ----
@@ -1456,11 +1432,14 @@ class Retro3DWorldState(QObject):
     def _rim_cool_for(self, slot: int) -> str:
         return str(self._spec_for(slot)["rimCool"])
 
-    def _pos_for(self, slot: int) -> QVector3D:
-        return self._slots[slot]["pos"]
+    def _pos_for(self, _slot: int) -> QVector3D:
+        return self._origin
 
     def _rot_for(self, slot: int) -> QVector3D:
-        return self._slots[slot]["rot"]
+        return self._slot_rots[slot]
+
+    def _cam_pos_for(self, slot: int) -> QVector3D:
+        return QVector3D(0.0, 0.0, self._slot_cam_z[slot])
 
     def _get_elapsed(self) -> float:
         return self._elapsed
@@ -1480,8 +1459,8 @@ class Retro3DWorldState(QObject):
     def _get_vga_mode(self) -> bool:
         return self._vga_mode
 
-    def _get_camera_pos(self) -> QVector3D:
-        return QVector3D(0.0, 0.0, self._cam_z)
+    def _get_camera_fov(self) -> float:
+        return _CAMERA_FOV_Y_DEG
 
     def _get_toast_text(self) -> str:
         return self._toast_text
@@ -1495,7 +1474,10 @@ class Retro3DWorldState(QObject):
     isMultiMonitor = Property(bool, _get_is_multi_monitor, notify=topologyChanged)
     motionModeName = Property(str, _get_motion_mode_name, notify=modeChanged)
     vgaMode = Property(bool, _get_vga_mode, notify=modeChanged)
-    cameraPosition = Property(QVector3D, _get_camera_pos, notify=topologyChanged)
+    cameraFov = Property(float, _get_camera_fov, constant=True)
+    camera0Position = Property(QVector3D, lambda self: self._cam_pos_for(0), notify=topologyChanged)
+    camera1Position = Property(QVector3D, lambda self: self._cam_pos_for(1), notify=topologyChanged)
+    cameraPosition = Property(QVector3D, lambda self: self._cam_pos_for(0), notify=topologyChanged)
     toastText = Property(str, _get_toast_text, notify=frameUpdated)
     toastOpacity = Property(float, _get_toast_opacity, notify=frameUpdated)
 
