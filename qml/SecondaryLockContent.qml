@@ -29,7 +29,11 @@ FocusScope {
         } else if (event.key === Qt.Key_F9) {
             controller.triggerDebugF9()
         } else if (event.key === Qt.Key_F10) {
-            controller.triggerDebugF10()
+            if (event.modifiers & Qt.ShiftModifier) {
+                controller.triggerDebugShiftF10()
+            } else {
+                controller.triggerDebugF10()
+            }
         }
         event.accepted = true
     }
@@ -141,6 +145,7 @@ FocusScope {
             source: active ? "Maze3DView.qml" : ""
             onLoaded: {
                 if (item !== null) {
+                    item.screenIndex = (hostWindow && hostWindow.screenIndex !== undefined) ? hostWindow.screenIndex : 1
                     item.screenGeometry = keyGuard.screenGeometry
                     item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
                 }

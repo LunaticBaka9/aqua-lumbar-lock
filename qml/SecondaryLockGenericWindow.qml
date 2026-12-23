@@ -4,6 +4,7 @@ import QtQuick.Window
 Window {
     id: root
     required property var targetScreen
+    property int screenIndex: 1
 
     visible: false
     color: controller.multiMonitorAquarium ? "#001433" : "#003399"

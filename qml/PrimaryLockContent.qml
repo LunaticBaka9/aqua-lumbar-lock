@@ -33,7 +33,11 @@ FocusScope {
         } else if (event.key === Qt.Key_F9) {
             controller.triggerDebugF9()
         } else if (event.key === Qt.Key_F10) {
-            controller.triggerDebugF10()
+            if (event.modifiers & Qt.ShiftModifier) {
+                controller.triggerDebugShiftF10()
+            } else {
+                controller.triggerDebugF10()
+            }
         }
         event.accepted = true
     }
@@ -147,6 +151,7 @@ FocusScope {
         source: active ? "Maze3DView.qml" : ""
         onLoaded: {
             if (item !== null) {
+                item.screenIndex = (hostWindow && hostWindow.screenIndex !== undefined) ? hostWindow.screenIndex : 0
                 item.screenGeometry = keyGuard.screenGeometry
                 item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
             }
@@ -271,6 +276,32 @@ FocusScope {
         property: "screenDevicePixelRatio"
         value: keyGuard.screenDevicePixelRatio
         when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
+    }
+
+    // Brief unobtrusive corner status toast when switching 3D Maze pixel divisor (F8) or secondary floor (Shift+F10)
+    Text {
+        id: mazeToastText
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.topMargin: 28
+        anchors.leftMargin: 34
+        visible: keyGuard.useMaze3DLayer
+            && typeof mazeManager !== "undefined"
+            && mazeManager !== null
+            && mazeManager.toastOpacity > 0.005
+        opacity: (typeof mazeManager !== "undefined" && mazeManager !== null)
+            ? mazeManager.toastOpacity
+            : 0.0
+        text: (typeof mazeManager !== "undefined" && mazeManager !== null)
+            ? mazeManager.toastText
+            : ""
+        color: "#F0ECE0"
+        font.family: "Consolas, DejaVu Sans Mono, monospace"
+        font.pixelSize: 20
+        font.bold: true
+        font.letterSpacing: 1.0
+        style: Text.Outline
+        styleColor: "#141016"
     }
 
     // Brief unobtrusive corner status toast when switching Retro 3D logo (F9) / motion (F10) / VGA (F8)

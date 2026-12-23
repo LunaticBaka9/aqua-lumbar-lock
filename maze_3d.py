@@ -11,17 +11,21 @@ Provides:
     2. 复古大理石层 (复古大理石墙 + 棋盘格/浅石地 + 雕花格栅顶)
     3. 工业金属层 (工业金属板墙 + 金属网格地 + 暗钢结构顶)
     4. 暗红地狱堡垒 (Nether Fortress：保留原偏暗红砖/黑砖缝/暗木/暗灰顶与 DOOM 式压暗抖动)
-- Low-resolution offscreen Nearest upscaling (NoAA) with F8 divisor cycling (÷4 / ÷2 / ÷8 / ÷1)
-- Classic corridor floating polyhedron easter eggs that smoothly roll the camera 180° upside-down
-- Smooth first-person auto-navigation AI + spinning glowing exit trophy + level fade loop
-- Calibrated unified-scale multi-monitor off-axis frustum bounds for seamless dual-screen corridors
+- Multi-screen independent racing architecture (MazeFleetManager): each display runs its own
+  isolated MazeWorldState instance with independent RNG seed, topology, floor/theme/lighting/AO/
+  fog/Bayer dithering, 180-deg flip state, fade transitions, posters & Vedal turtle patrol, all
+  starting on Floor 1 (Win95 经典红砖层) at identical cruise speed with independent centered cameras
+- Low-resolution offscreen Nearest upscaling (NoAA) with F8 divisor cycling (÷4 / ÷2 / ÷8 / ÷1),
+  F9 per-screen easter eggs, F10 all-screen next floor, Shift+F10 secondary-only next floor
 """
 
 from __future__ import annotations
 
 import math
 import random
+import secrets
 import struct
+import time
 
 from PySide6.QtCore import (
     Property,
@@ -2097,16 +2101,24 @@ class MazeHaloGeometry(QQuick3DGeometry):
 
 
 class MazeWorldState(QObject):
-    """Shared 3D Maze state: themes, merged meshes, AI cruise, flip eggs & off-axis frustum."""
+    """Per-screen isolated 3D Maze engine: own seed, meshes, AI cruise, flip eggs, theme & fade."""
 
     frameUpdated = Signal()
     mazeChanged = Signal()
     topologyChanged = Signal()
     renderSettingsChanged = Signal()
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(
+        self, parent: QObject | None = None, *, screen_index: int = 0
+    ) -> None:
         super().__init__(parent)
-        self._rng = random.Random()
+        self._screen_index = max(0, int(screen_index))
+        seed = (
+            secrets.randbits(64)
+            ^ time.time_ns()
+            ^ ((self._screen_index + 1) * 0x9E3779B97F4A7C15)
+        )
+        self._rng = random.Random(seed)
         self._elapsed = 0.0
         self._level = 0
         self._theme_index = 0
@@ -2567,6 +2579,13 @@ class MazeWorldState(QObject):
         self.renderSettingsChanged.emit()
         return self._get_pixel_divisor()
 
+    def set_pixel_divisor_index(self, idx: int) -> None:
+        norm = int(idx) % len(_PIXEL_DIVISOR_STEPS)
+        if norm == self._pixel_divisor_idx:
+            return
+        self._pixel_divisor_idx = norm
+        self.renderSettingsChanged.emit()
+
     def _on_tick(self) -> None:
         self.step(0.033)
 
@@ -2785,6 +2804,9 @@ class MazeWorldState(QObject):
     def _cur_theme(self) -> dict:
         return MAZE_THEMES[self._theme_index % len(MAZE_THEMES)]
 
+    def _get_screen_index(self) -> int:
+        return self._screen_index
+
     def _get_elapsed(self) -> float:
         return self._elapsed
 
@@ -2971,6 +2993,7 @@ class MazeWorldState(QObject):
     def _get_vedal_texture_url(self) -> str:
         return self._vedal_texture_url
 
+    screenIndex = Property(int, _get_screen_index, constant=True)
     elapsed = Property(float, _get_elapsed, notify=frameUpdated)
     level = Property(int, _get_level, notify=mazeChanged)
     themeIndex = Property(int, _get_theme_index, notify=mazeChanged)
@@ -3104,8 +3127,163 @@ class MazeLayerGeometry(QQuick3DGeometry):
         self.update()
 
 
+class MazeFleetManager(QObject):
+    """Per-screen 3D Maze instance manager for independent multi-monitor racing.
+
+    Each display index (0 = primary, 1+ = secondary) receives its own isolated
+    MazeWorldState (independent RNG, maze grid, AI cruiser, flip state, floor/theme,
+    per-theme lighting/fog/AO/Bayer parameters, fade timer, posters & Vedal turtle),
+    while sharing read-only textures, shaders, and a single synchronized 33ms tick clock.
+    """
+
+    toastUpdated = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._pixel_divisor_idx = 0
+        self._instances: dict[int, MazeWorldState] = {
+            0: MazeWorldState(parent=self, screen_index=0)
+        }
+        self._toast_text = ""
+        self._toast_timer = 0.0
+        self._toast_duration = 1.25
+        self._toast_opacity = 0.0
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._on_tick)
+
+    @property
+    def primary_world(self) -> MazeWorldState:
+        return self.worldForScreen(0)
+
+    def ensure_screens(self, count: int) -> None:
+        """Ensure isolated MazeWorldState instances exist for screens 0..count-1."""
+        target = max(1, int(count))
+        for idx in range(target):
+            if idx not in self._instances:
+                inst = MazeWorldState(parent=self, screen_index=idx)
+                inst.set_pixel_divisor_index(self._pixel_divisor_idx)
+                self._instances[idx] = inst
+        for idx in [k for k in self._instances if k >= target]:
+            old = self._instances.pop(idx)
+            old.set_running(False)
+            old.deleteLater()
+
+    @Slot(int, result=QObject)
+    def worldForScreen(self, screen_index: int) -> MazeWorldState:
+        idx = max(0, int(screen_index))
+        inst = self._instances.get(idx)
+        if inst is None:
+            inst = MazeWorldState(parent=self, screen_index=idx)
+            inst.set_pixel_divisor_index(self._pixel_divisor_idx)
+            self._instances[idx] = inst
+        return inst
+
+    def active_instances(self) -> list[MazeWorldState]:
+        return [self._instances[k] for k in sorted(self._instances)]
+
+    def set_running(self, running: bool) -> None:
+        # Stop any individual instance timers so the fleet runs on one fair clock
+        for inst in self._instances.values():
+            inst.set_running(False)
+        if running:
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
+
+    def start_race(self, screen_count: int = 1) -> None:
+        """Start all screens together on Floor 1 (Win95 Classic Brick) with distinct mazes."""
+        self.ensure_screens(screen_count)
+        self._toast_timer = 0.0
+        self._toast_opacity = 0.0
+        for inst in self.active_instances():
+            inst.set_pixel_divisor_index(self._pixel_divisor_idx)
+            inst.regenerate_maze(initial_fade=False, reset_level=True)
+        self.toastUpdated.emit()
+
+    def _show_toast(self, text: str, duration: float = 1.25) -> None:
+        self._toast_text = text
+        self._toast_duration = max(0.75, float(duration))
+        self._toast_timer = self._toast_duration
+        self._toast_opacity = 1.0
+        self.toastUpdated.emit()
+
+    @Slot(result=int)
+    def cycle_pixel_divisor(self) -> int:
+        """F8: Synchronously cycle low-res pixel divisor (÷4 / ÷2 / ÷8 / ÷1) across all screens."""
+        self._pixel_divisor_idx = (self._pixel_divisor_idx + 1) % len(
+            _PIXEL_DIVISOR_STEPS
+        )
+        for inst in self._instances.values():
+            inst.set_pixel_divisor_index(self._pixel_divisor_idx)
+        div = int(_PIXEL_DIVISOR_STEPS[self._pixel_divisor_idx])
+        self._show_toast(f"3D Maze · 像素档位 ÷{div}")
+        return div
+
+    @Slot()
+    def trigger_debug_easter_egg_all(self) -> None:
+        """F9: Trigger fresh Vedal turtle + wall poster + 180° flip independently on every screen."""
+        for inst in self.active_instances():
+            inst.triggerDebugEasterEgg()
+
+    @Slot()
+    def advance_all_floors(self) -> list[tuple[int, int, str]]:
+        """F10: Advance every screen to its own next floor & theme."""
+        summary: list[tuple[int, int, str]] = []
+        for inst in self.active_instances():
+            inst.triggerDebugNextFloor()
+            summary.append((inst.screenIndex, inst.level, inst.themeName))
+        return summary
+
+    @Slot()
+    def advance_secondary_floors(self) -> list[tuple[int, int, str]]:
+        """Shift+F10: Advance ONLY secondary screens (index >= 1) to test theme/lighting isolation."""
+        summary: list[tuple[int, int, str]] = []
+        for inst in self.active_instances():
+            if inst.screenIndex >= 1:
+                inst.triggerDebugNextFloor()
+                summary.append((inst.screenIndex, inst.level, inst.themeName))
+        if summary:
+            _, lvl, name = summary[0]
+            self._show_toast(f"副屏切换 · 第 {lvl} 层 {name}")
+        return summary
+
+    def step_all(self, dt: float) -> None:
+        """Advance every active screen instance by identical dt for a fair race."""
+        safe_dt = max(0.0, min(0.1, float(dt)))
+        for inst in list(self._instances.values()):
+            inst.step(safe_dt)
+        if self._toast_timer > 0.0:
+            self._toast_timer = max(0.0, self._toast_timer - safe_dt)
+            elapsed_t = self._toast_duration - self._toast_timer
+            if elapsed_t < 0.08:
+                self._toast_opacity = elapsed_t / 0.08
+            elif self._toast_timer < 0.28:
+                self._toast_opacity = self._toast_timer / 0.28
+            else:
+                self._toast_opacity = 1.0
+            self.toastUpdated.emit()
+        elif self._toast_opacity > 0.0:
+            self._toast_opacity = 0.0
+            self.toastUpdated.emit()
+
+    def _on_tick(self) -> None:
+        self.step_all(0.033)
+
+    def _get_toast_text(self) -> str:
+        return self._toast_text
+
+    def _get_toast_opacity(self) -> float:
+        return self._toast_opacity
+
+    toastText = Property(str, _get_toast_text, notify=toastUpdated)
+    toastOpacity = Property(float, _get_toast_opacity, notify=toastUpdated)
+
+
 def register_maze_quick3d_types() -> None:
-    """Register 3D Maze geometries, themed retro textures, and shared world state to QML."""
+    """Register 3D Maze geometries, themed retro textures, world state, and fleet manager to QML."""
     qmlRegisterType(MazeLayerGeometry, "AquaLumbar3D", 1, 0, "MazeLayerGeometry")
     qmlRegisterType(MazeGoalGeometry, "AquaLumbar3D", 1, 0, "MazeGoalGeometry")
     qmlRegisterType(MazeFlipPolyGeometry, "AquaLumbar3D", 1, 0, "MazeFlipPolyGeometry")
@@ -3122,3 +3300,4 @@ def register_maze_quick3d_types() -> None:
         MazeCeilingTextureData, "AquaLumbar3D", 1, 0, "MazeCeilingTextureData"
     )
     qmlRegisterType(MazeWorldState, "AquaLumbar3D", 1, 0, "MazeWorldState")
+    qmlRegisterType(MazeFleetManager, "AquaLumbar3D", 1, 0, "MazeFleetManager")

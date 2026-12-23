@@ -4,6 +4,7 @@ import QtQuick.Window
 Window {
     id: root
     required property var targetScreen
+    property int screenIndex: 0
 
     visible: false
     color: "#001433"

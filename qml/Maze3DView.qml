@@ -8,6 +8,8 @@ Item {
 
     signal renderError(string errorString)
 
+    // Per-screen maze instance index (0 = primary, 1+ = secondary independent racer)
+    property int screenIndex: 0
     // Logical screen rectangle & native devicePixelRatio (injected from hostWindow.targetScreen)
     property rect screenGeometry: Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
     property real screenDevicePixelRatio: 0.0
@@ -23,22 +25,13 @@ Item {
                 : (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1.0))
     )
 
-    // Shared multi-screen 3D Maze world state (falls back to localWorld in standalone tests)
+    // Per-screen isolated 3D Maze engine from MazeFleetManager (falls back to localWorld standalone)
     MazeWorldState { id: localWorld }
+    readonly property bool hasMazeManager: typeof mazeManager !== "undefined" && mazeManager !== null
     readonly property bool hasSharedWorld: typeof mazeWorld !== "undefined" && mazeWorld !== null
-    readonly property var world: hasSharedWorld ? mazeWorld : localWorld
-
-    readonly property real effectiveScreenW: Math.max(1, screenGeometry.width > 0 ? screenGeometry.width : width)
-    readonly property real effectiveScreenH: Math.max(1, screenGeometry.height > 0 ? screenGeometry.height : height)
-
-    readonly property var frustumBounds: (world && world.topologyRevision >= 0)
-        ? world.frustumBoundsForScreen(
-            screenGeometry.x,
-            screenGeometry.y,
-            effectiveScreenW,
-            effectiveScreenH
-        )
-        : ({ left: -2.0, right: 2.0, bottom: -1.125, top: 1.125, near: 4.0, far: 2200.0 })
+    readonly property var world: hasMazeManager
+        ? mazeManager.worldForScreen(screenIndex)
+        : ((hasSharedWorld && screenIndex === 0) ? mazeWorld : localWorld)
 
     readonly property int currentThemeIndex: world ? world.themeIndex : 0
     readonly property string currentFogColor: world ? world.fogColor : "#282628"
@@ -90,11 +83,11 @@ Item {
         }
     }
 
-    // Standalone local timer (only runs when Maze3DView is instantiated without main.py mazeWorld)
+    // Standalone local timer (only runs when Maze3DView is instantiated without main.py mazeManager)
     Timer {
         interval: 33
         repeat: true
-        running: !root.hasSharedWorld && root.visible && !root.rhiChecked
+        running: !root.hasMazeManager && !root.hasSharedWorld && root.visible && !root.rhiChecked
         onTriggered: {
             root.checkRhiSupport()
             localWorld.step(0.033)
@@ -128,8 +121,8 @@ Item {
             }
         }
 
-        // Native off-axis FrustumCamera: calibrated clip planes, exact fog depth & zero seam jump
-        FrustumCamera {
+        // Independent centered PerspectiveCamera per display (natural corridor perspective, zero stretch)
+        PerspectiveCamera {
             id: mainCamera
             position: root.world ? root.world.cameraPosition : Qt.vector3d(50, 50, 50)
             eulerRotation: Qt.vector3d(
@@ -137,12 +130,9 @@ Item {
                 root.world ? root.world.cameraYaw : 0.0,
                 root.world ? root.world.cameraRoll : 0.0
             )
-            clipNear: root.frustumBounds.near
-            clipFar: root.frustumBounds.far
-            left: root.frustumBounds.left
-            right: root.frustumBounds.right
-            bottom: root.frustumBounds.bottom
-            top: root.frustumBounds.top
+            fieldOfView: 60
+            clipNear: 4.0
+            clipFar: 2200.0
         }
 
         // Per-theme oblique directional light & ambient fill (bright for Win95, dark moody for Nether)
@@ -487,7 +477,7 @@ Item {
         }
     }
 
-    // Smooth fade-to-black curtain synchronized across all screens during floor transition
+    // Independent fade-to-black curtain bound strictly to THIS screen's MazeWorldState
     Rectangle {
         anchors.fill: parent
         color: "#000000"

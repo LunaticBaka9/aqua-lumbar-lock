@@ -5,6 +5,7 @@ import org.kde.layershell 1.0 as LayerShell
 Window {
     id: root
     required property var targetScreen
+    property int screenIndex: 0
 
     visible: false
     color: "#001433"

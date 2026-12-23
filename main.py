@@ -121,7 +121,7 @@ class PomodoroController(QObject):
         multi_monitor_aquarium: bool = True,
         quick3d_available: bool = False,
         aquarium_world: object | None = None,
-        maze_world: object | None = None,
+        maze_manager: object | None = None,
         pipes_world: object | None = None,
         retro3d_world: object | None = None,
         screensaver_bridge: KdeScreenSaverBridge | None = None,
@@ -157,7 +157,7 @@ class PomodoroController(QObject):
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._aquarium_world = aquarium_world
-        self._maze_world = maze_world
+        self._maze_manager = maze_manager
         self._pipes_world = pipes_world
         self._retro3d_world = retro3d_world
         self._screensaver_bridge = screensaver_bridge
@@ -587,16 +587,15 @@ class PomodoroController(QObject):
 
     @Slot()
     def triggerDebugF8(self) -> None:
-        """Debug hotkey F8: cycle 3D Maze pixel divisor or toggle Retro 3D VGA 640x480 mode."""
+        """Debug hotkey F8: sync-cycle 3D Maze pixel divisor across all screens, or Retro 3D VGA."""
         if not self._locked:
             return
         mode = self.resolvedBackgroundMode
-        if mode == SCREENSAVER_MAZE and self._maze_world is not None:
-            div = self._maze_world.cyclePixelDivisor()
+        if mode == SCREENSAVER_MAZE and self._maze_manager is not None:
+            div = self._maze_manager.cycle_pixel_divisor()
             logger.info(
-                "Debug F8: 3D Maze pixel divisor switched to ÷%d (theme=%s).",
+                "Debug F8: 3D Maze pixel divisor switched to ÷%d across all screens.",
                 div,
-                self._maze_world.themeName,
             )
         elif mode == SCREENSAVER_RETRO3D and self._retro3d_world is not None:
             vga = self._retro3d_world.toggleVgaMode()
@@ -607,16 +606,16 @@ class PomodoroController(QObject):
 
     @Slot()
     def triggerDebugF9(self) -> None:
-        """Debug hotkey F9: easter egg in Maze/Pipes, or swap/toggle logos in Retro 3D."""
+        """Debug hotkey F9: per-screen Maze easter eggs, Pipes easter egg, or Retro 3D swap."""
         if not self._locked:
             return
         mode = self.resolvedBackgroundMode
         if mode == SCREENSAVER_PIPES and self._pipes_world is not None:
             self._pipes_world.triggerDebugEasterEgg()
             logger.info("Debug F9: triggered 3D Pipes Evil Neuro easter egg + Filtered. flash.")
-        elif mode == SCREENSAVER_MAZE and self._maze_world is not None:
-            self._maze_world.triggerDebugEasterEgg()
-            logger.info("Debug F9: triggered 3D Maze Vedal patrol + poster + 180° flip.")
+        elif mode == SCREENSAVER_MAZE and self._maze_manager is not None:
+            self._maze_manager.trigger_debug_easter_egg_all()
+            logger.info("Debug F9: triggered independent 3D Maze Vedal + poster + flip on all screens.")
         elif mode == SCREENSAVER_RETRO3D and self._retro3d_world is not None:
             self._retro3d_world.toggleLogo()
             logger.info(
@@ -627,17 +626,13 @@ class PomodoroController(QObject):
 
     @Slot()
     def triggerDebugF10(self) -> None:
-        """Debug hotkey F10: next Maze floor, Pipes Teapot, or cycle Retro 3D rotation style."""
+        """Debug hotkey F10: advance all 3D Maze screens, Pipes Teapot, or Retro 3D motion."""
         if not self._locked:
             return
         mode = self.resolvedBackgroundMode
-        if mode == SCREENSAVER_MAZE and self._maze_world is not None:
-            self._maze_world.triggerDebugNextFloor()
-            logger.info(
-                "Debug F10: switched 3D Maze to floor %d (%s).",
-                self._maze_world.level,
-                self._maze_world.themeName,
-            )
+        if mode == SCREENSAVER_MAZE and self._maze_manager is not None:
+            summary = self._maze_manager.advance_all_floors()
+            logger.info("Debug F10: advanced all 3D Maze screens -> %s", summary)
         elif mode == SCREENSAVER_PIPES and self._pipes_world is not None:
             self._pipes_world.triggerDebugTeapot()
             logger.info(
@@ -652,6 +647,23 @@ class PomodoroController(QObject):
                 "Debug F10: Retro 3D motion mode switched to %s.",
                 self._retro3d_world.motionModeName,
             )
+
+    @Slot()
+    def triggerDebugShiftF10(self) -> None:
+        """Debug hotkey Shift+F10: advance ONLY secondary 3D Maze screens to test theme isolation."""
+        if not self._locked:
+            return
+        if self.resolvedBackgroundMode == SCREENSAVER_MAZE and self._maze_manager is not None:
+            summary = self._maze_manager.advance_secondary_floors()
+            if summary:
+                logger.info(
+                    "Debug Shift+F10: advanced secondary 3D Maze screens -> %s (primary stayed at floor %d %s)",
+                    summary,
+                    self._maze_manager.primary_world.level,
+                    self._maze_manager.primary_world.themeName,
+                )
+            else:
+                logger.info("Debug Shift+F10: single-screen mode (no secondary 3D Maze screen to advance).")
 
     @Slot(str)
     def reportVideoError(self, error_string: str) -> None:
@@ -841,10 +853,11 @@ class PomodoroController(QObject):
 
         if not self.use_subprocess_worker:
             if (
-                self._maze_world is not None
+                self._maze_manager is not None
                 and self.resolvedBackgroundMode == SCREENSAVER_MAZE
             ):
-                self._maze_world.regenerate_maze(initial_fade=False, reset_level=True)
+                screen_count = max(1, len(QGuiApplication.screens()))
+                self._maze_manager.start_race(screen_count=screen_count)
             elif (
                 self._pipes_world is not None
                 and self.resolvedBackgroundMode == SCREENSAVER_PIPES
@@ -947,11 +960,9 @@ class PomodoroController(QObject):
             self._aquarium_world.set_running(
                 self._locked and resolved == SCREENSAVER_AQUARIUM
             )
-        if self._maze_world is not None:
-            self._maze_world.configure_topology(
-                rects, multi_monitor=self._multi_monitor_aquarium
-            )
-            self._maze_world.set_running(self._locked and resolved == SCREENSAVER_MAZE)
+        if self._maze_manager is not None:
+            self._maze_manager.ensure_screens(max(1, len(screens)))
+            self._maze_manager.set_running(self._locked and resolved == SCREENSAVER_MAZE)
         if self._pipes_world is not None:
             self._pipes_world.configure_topology(
                 rects, multi_monitor=self._multi_monitor_aquarium
@@ -989,10 +1000,16 @@ class PomodoroController(QObject):
         screens = QGuiApplication.screens()
         primary = QGuiApplication.primaryScreen() or (screens[0] if screens else None)
 
+        secondary_idx = 1
         for screen in screens:
             is_primary = screen == primary
+            scr_idx = 0 if is_primary else secondary_idx
+            if not is_primary:
+                secondary_idx += 1
             comp = self._primary_comp if is_primary else self._secondary_comp
-            win = comp.createWithInitialProperties({"targetScreen": screen})
+            win = comp.createWithInitialProperties(
+                {"targetScreen": screen, "screenIndex": scr_idx}
+            )
             if win is None:
                 errs = "; ".join(e.toString() for e in comp.errors())
                 logger.error(
@@ -1052,8 +1069,8 @@ class PomodoroController(QObject):
     def _destroy_lock_windows(self) -> None:
         if self._aquarium_world is not None:
             self._aquarium_world.set_running(False)
-        if self._maze_world is not None:
-            self._maze_world.set_running(False)
+        if self._maze_manager is not None:
+            self._maze_manager.set_running(False)
         if self._pipes_world is not None:
             self._pipes_world.set_running(False)
         if self._retro3d_world is not None:
@@ -1301,13 +1318,13 @@ def main() -> int:
 
     quick3d_ready = supports_quick3d()
     aquarium_world = None
-    maze_world = None
+    maze_manager = None
     pipes_world = None
     retro3d_world = None
     if quick3d_ready:
         try:
             from aquarium_3d import AquariumWorldState, register_quick3d_types
-            from maze_3d import MazeWorldState, register_maze_quick3d_types
+            from maze_3d import MazeFleetManager, register_maze_quick3d_types
             from pipes_3d import PipesWorldState, register_pipes_quick3d_types
             from retro_3d import Retro3DWorldState, register_retro3d_quick3d_types
 
@@ -1316,14 +1333,15 @@ def main() -> int:
             register_pipes_quick3d_types()
             register_retro3d_quick3d_types()
             aquarium_world = AquariumWorldState(parent=app)
-            maze_world = MazeWorldState(parent=app)
+            maze_manager = MazeFleetManager(parent=app)
+            maze_manager.ensure_screens(max(1, len(app.screens())))
             pipes_world = PipesWorldState(parent=app)
             retro3d_world = Retro3DWorldState(parent=app)
         except (ImportError, RuntimeError) as exc:
             logger.warning("Failed to initialize Qt Quick 3D types: %s", exc)
             quick3d_ready = False
             aquarium_world = None
-            maze_world = None
+            maze_manager = None
             pipes_world = None
             retro3d_world = None
 
@@ -1356,7 +1374,7 @@ def main() -> int:
         multi_monitor_aquarium=multi_monitor_aquarium,
         quick3d_available=quick3d_ready,
         aquarium_world=aquarium_world,
-        maze_world=maze_world,
+        maze_manager=maze_manager,
         pipes_world=pipes_world,
         retro3d_world=retro3d_world,
         screensaver_bridge=screensaver_bridge,
@@ -1367,15 +1385,16 @@ def main() -> int:
     engine.rootContext().setContextProperty("controller", controller)
     if aquarium_world is not None:
         engine.rootContext().setContextProperty("aquariumWorld", aquarium_world)
-    if maze_world is not None:
-        engine.rootContext().setContextProperty("mazeWorld", maze_world)
+    if maze_manager is not None:
+        engine.rootContext().setContextProperty("mazeManager", maze_manager)
+        engine.rootContext().setContextProperty("mazeWorld", maze_manager.primary_world)
     if pipes_world is not None:
         engine.rootContext().setContextProperty("pipesWorld", pipes_world)
     if retro3d_world is not None:
         engine.rootContext().setContextProperty("retro3dWorld", retro3d_world)
     if (
         aquarium_world is not None
-        or maze_world is not None
+        or maze_manager is not None
         or pipes_world is not None
         or retro3d_world is not None
     ):
