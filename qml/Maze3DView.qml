@@ -65,6 +65,11 @@ Item {
     MazeHaloGeometry { id: goalHaloGeometry }
     MazeFlipPolyGeometry { id: flipPolyGeometry }
 
+    // Evil Neuro easter eggs: aged pixel wall poster + patrolling Vedal green turtle billboard
+    MazePosterGeometry { id: posterGeometry }
+    MazePosterTextureData { id: posterTextureData }
+    MazeBillboardQuadGeometry { id: vedalQuadGeometry }
+
     Component.onCompleted: checkRhiSupport()
     GraphicsInfo.onApiChanged: checkRhiSupport()
 
@@ -352,6 +357,68 @@ Item {
                     emissiveFactor: Qt.vector3d(0.10, 0.56, 0.46)
                     roughness: 0.18
                     metalness: 0.55
+                }
+            }
+        }
+
+        // 7. Evil Neuro retro pixel wall posters (aged frame + dark vignette, Nearest filtered)
+        Repeater3D {
+            model: root.world ? root.world.posters : []
+
+            Model {
+                id: posterModel
+                required property var modelData
+                position: Qt.vector3d(modelData.x, modelData.y, modelData.z)
+                eulerRotation: Qt.vector3d(0.0, modelData.ry, 0.0)
+                geometry: posterGeometry
+                materials: CustomMaterial {
+                    shadingMode: CustomMaterial.Shaded
+                    cullMode: Material.BackFaceCulling
+                    fragmentShader: "shaders/maze_retro.frag"
+                    property TextureInput uBaseMap: TextureInput {
+                        enabled: true
+                        texture: Texture {
+                            textureData: posterTextureData
+                            magFilter: Texture.Nearest
+                            minFilter: Texture.Nearest
+                            mipFilter: Texture.None
+                            generateMipmaps: false
+                        }
+                    }
+                    property vector3d uCameraPos: mainCamera.position
+                    property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
+                    property real uLayerKind: 0.0
+                    property real uRoughness: 0.90
+                    property real uMetalness: 0.0
+                    property real uSpecAmount: 0.10
+                }
+            }
+        }
+
+        // 8. Patrolling Vedal green turtle camera-facing billboard sprite on corridor floor
+        Model {
+            id: vedalTurtleModel
+            visible: root.world ? (root.world.vedalVisible && root.world.vedalTextureUrl.length > 0) : false
+            position: root.world ? root.world.vedalPosition : Qt.vector3d(0, -500, 0)
+            eulerRotation: Qt.vector3d(
+                0.0,
+                root.world ? root.world.cameraYaw : 0.0,
+                root.world ? root.world.vedalRoll : 0.0
+            )
+            geometry: vedalQuadGeometry
+            materials: PrincipledMaterial {
+                cullMode: Material.NoCulling
+                alphaMode: PrincipledMaterial.Blend
+                roughness: 0.85
+                metalness: 0.0
+                baseColor: "#DCDCDC"
+                emissiveFactor: Qt.vector3d(0.10, 0.14, 0.10)
+                baseColorMap: Texture {
+                    source: root.world ? root.world.vedalTextureUrl : ""
+                    magFilter: Texture.Nearest
+                    minFilter: Texture.Nearest
+                    mipFilter: Texture.None
+                    generateMipmaps: false
                 }
             }
         }

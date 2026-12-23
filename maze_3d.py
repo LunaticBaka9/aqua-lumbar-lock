@@ -27,12 +27,15 @@ from PySide6.QtCore import (
     QObject,
     QSize,
     QTimer,
+    QUrl,
     Signal,
     Slot,
 )
 from PySide6.QtGui import QMatrix4x4, QVector3D
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick3D import QQuick3DGeometry, QQuick3DTextureData
+
+from easter_egg_assets import ensure_easter_egg_assets, get_easter_egg_path
 
 CELL_SIZE = 100.0
 WALL_HEIGHT = 100.0
@@ -141,6 +144,7 @@ MAZE_THEMES: tuple[dict, ...] = (
 )
 
 _THEME_TEXTURE_CACHE: dict[tuple[int, str], QByteArray] = {}
+_POSTER_TEX_CACHE: tuple[int, int, QByteArray] | None = None
 
 
 def _clamp_u8(val: float) -> int:
@@ -1454,6 +1458,139 @@ class MazeCeilingTextureData(MazeThemeTextureData):
         super().__init__(parent, default_layer="ceiling", default_theme=0)
 
 
+def _load_aged_poster_texture() -> tuple[int, int, QByteArray]:
+    """Load evil_poster.png, downscale to retro pixel size, and add aged frame + vignette."""
+    global _POSTER_TEX_CACHE
+    if _POSTER_TEX_CACHE is not None:
+        return _POSTER_TEX_CACHE
+
+    ensure_easter_egg_assets(force_download=False)
+    poster_path = get_easter_egg_path("evil_poster.png")
+    tw, th = 96, 128
+
+    from PIL import Image
+
+    if poster_path.is_file():
+        with Image.open(poster_path) as im:
+            src = im.convert("RGBA").resize((tw - 8, th - 8), Image.Resampling.BILINEAR)
+    else:
+        src = Image.new("RGBA", (tw - 8, th - 8), (64, 24, 28, 255))
+
+    canvas = Image.new("RGBA", (tw, th), (28, 22, 20, 255))
+    canvas.paste(src, (4, 4))
+    px = canvas.load()
+    rng = random.Random(20240529)
+
+    for y in range(th):
+        ny = (y / max(1, th - 1)) * 2.0 - 1.0
+        for x in range(tw):
+            nx = (x / max(1, tw - 1)) * 2.0 - 1.0
+            r_c, g_c, b_c, a_c = px[x, y]
+
+            # Aged distressed wooden/paper frame around the 4px border
+            if x == 0 or y == 0 or x == tw - 1 or y == th - 1:
+                r_c, g_c, b_c = 22, 18, 17
+            elif x < 4 or y < 4 or x >= tw - 4 or y >= th - 4:
+                bevel = 1.18 if (x == 1 or y == 1) else (0.72 if (x == tw - 2 or y == th - 2) else 1.0)
+                n_val = rng.uniform(-10.0, 10.0)
+                r_c = _clamp_u8(58.0 * bevel + n_val)
+                g_c = _clamp_u8(42.0 * bevel + n_val * 0.8)
+                b_c = _clamp_u8(36.0 * bevel + n_val * 0.7)
+            else:
+                # Subtle dark vignette + vintage muted toning + retro grain so it sits naturally on dark walls
+                vign = max(0.46, 1.0 - 0.42 * (nx * nx * 0.65 + ny * ny * 0.65))
+                luma = 0.299 * r_c + 0.587 * g_c + 0.114 * b_c
+                grain = rng.uniform(-9.0, 9.0)
+                r_c = _clamp_u8((r_c * 0.86 + luma * 0.14) * vign * 0.90 + grain)
+                g_c = _clamp_u8((g_c * 0.84 + luma * 0.14) * vign * 0.86 + grain * 0.8)
+                b_c = _clamp_u8((b_c * 0.82 + luma * 0.14) * vign * 0.84 + grain * 0.75)
+
+            px[x, y] = (r_c, g_c, b_c, a_c)
+
+    # Flip vertically so row 0 = bottom matching QtQuick3D UV0
+    flipped = canvas.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    _POSTER_TEX_CACHE = (tw, th, QByteArray(flipped.tobytes("raw", "RGBA")))
+    return _POSTER_TEX_CACHE
+
+
+class MazePosterTextureData(QQuick3DTextureData):
+    """Retro aged & vignetted Evil Neuro wall poster texture data."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        w, h, data = _load_aged_poster_texture()
+        self.setSize(QSize(w, h))
+        self.setFormat(QQuick3DTextureData.Format.RGBA8)
+        self.setHasTransparency(False)
+        self.setTextureData(data)
+
+
+class MazePosterGeometry(QQuick3DGeometry):
+    """Vertical retro wall poster quad (44x58) mounted slightly proud of maze brick walls."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        hw, hh = 22.0, 29.0
+        verts: list[
+            tuple[float, float, float, float, float, float, float, float, float, float]
+        ] = []
+        indices: list[int] = []
+        _append_quad(
+            verts,
+            indices,
+            (-hw, -hh, 0.0),
+            (hw, -hh, 0.0),
+            (hw, hh, 0.0),
+            (-hw, hh, 0.0),
+            (0.0, 0.0, 1.0),
+            (0.86, 0.86, 0.86, 0.86),
+        )
+        vbuf, ibuf, bmin, bmax = _pack_mesh_payload(verts, indices)
+        self.clear()
+        self.setVertexData(vbuf)
+        self.setIndexData(ibuf)
+        self.setBounds(bmin, bmax)
+        _configure_maze_attributes(self)
+        self.update()
+
+
+class MazeBillboardQuadGeometry(QQuick3DGeometry):
+    """Floor-anchored double-sided billboard quad (24x24) for patrolling Vedal turtle sprite."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        hw, h = 12.0, 24.0
+        verts: list[
+            tuple[float, float, float, float, float, float, float, float, float, float]
+        ] = []
+        indices: list[int] = []
+        _append_quad(
+            verts,
+            indices,
+            (-hw, 0.0, 0.0),
+            (hw, 0.0, 0.0),
+            (hw, h, 0.0),
+            (-hw, h, 0.0),
+            (0.0, 0.0, 1.0),
+        )
+        _append_quad(
+            verts,
+            indices,
+            (hw, 0.0, 0.0),
+            (-hw, 0.0, 0.0),
+            (-hw, h, 0.0),
+            (hw, h, 0.0),
+            (0.0, 0.0, -1.0),
+        )
+        vbuf, ibuf, bmin, bmax = _pack_mesh_payload(verts, indices)
+        self.clear()
+        self.setVertexData(vbuf)
+        self.setIndexData(ibuf)
+        self.setBounds(bmin, bmax)
+        _configure_maze_attributes(self)
+        self.update()
+
+
 # =============================================================================
 # Retro Flat-Shaded Polyhedron Geometries (Exit Trophy + Ceiling-Flip Egg)
 # =============================================================================
@@ -1687,11 +1824,28 @@ class MazeWorldState(QObject):
         self._ref_h = 1080.0
 
         self._meshes: dict[str, tuple[QByteArray, QByteArray, QVector3D, QVector3D]] = {}
+        self._grid: list[list[int]] = []
         self._actions: list[dict] = []
         self._action_idx = 0
         self._action_elapsed = 0.0
         self._state = _STATE_FADE_IN
         self._state_elapsed = 0.0
+
+        # Ensure Evil Neuro easter egg textures exist & resolve Vedal sprite URL
+        ensure_easter_egg_assets(force_download=False)
+        vedal_path = get_easter_egg_path("vedal_turtle.png")
+        self._vedal_texture_url = (
+            QUrl.fromLocalFile(str(vedal_path.resolve())).toString()
+            if vedal_path.is_file()
+            else ""
+        )
+        self._posters: list[dict] = []
+        self._vedal_active = False
+        self._vedal_path: list[tuple[float, float]] = []
+        self._vedal_seg_idx = 0
+        self._vedal_seg_t = 0.0
+        self._vedal_pos = QVector3D(0.0, -500.0, 0.0)
+        self._vedal_roll = 0.0
 
         self._camera_pos = QVector3D(50.0, EYE_HEIGHT, 50.0)
         self._camera_yaw = 0.0
@@ -1803,6 +1957,7 @@ class MazeWorldState(QObject):
         self._level += 1
         self._theme_index = (self._level - 1) % len(MAZE_THEMES)
         grid = generate_recursive_backtracker_maze(MAZE_ROWS, MAZE_COLS, self._rng)
+        self._grid = grid
         self._meshes = _build_merged_maze_meshes(grid)
 
         follow_left = (self._level % 2) == 1
@@ -1849,6 +2004,19 @@ class MazeWorldState(QObject):
                 "phase": slot_idx * 2.1,
             }
 
+        # Populate 1-2 retro Evil Neuro wall posters along corridor / dead-end walls
+        self._posters = self._pick_floor_posters(grid, start_cell, goal_cell, actions)
+
+        # Low-probability patrolling Vedal green turtle along a corridor loop (~40% per floor)
+        self._vedal_active = False
+        self._vedal_path = []
+        self._vedal_pos = QVector3D(0.0, -500.0, 0.0)
+        self._vedal_roll = 0.0
+        if self._vedal_texture_url and self._rng.random() < 0.42:
+            patrol_seed = self._pick_vedal_seed_cell(start_cell, goal_cell, actions)
+            if patrol_seed is not None:
+                self._spawn_vedal_patrol(patrol_seed)
+
         if initial_fade:
             self._state = _STATE_FADE_IN
             self._state_elapsed = 0.0
@@ -1862,6 +2030,150 @@ class MazeWorldState(QObject):
         self.mazeChanged.emit()
         self.frameUpdated.emit()
 
+    @staticmethod
+    def _make_poster_spec(cell: tuple[int, int], wall_dir: int) -> dict:
+        r, c = cell
+        cx = (c + 0.5) * CELL_SIZE
+        cz = (r + 0.5) * CELL_SIZE
+        eps = 1.4
+        y = 53.0
+        if wall_dir == DIR_NORTH:
+            return {"x": cx, "y": y, "z": r * CELL_SIZE + eps, "ry": 0.0}
+        if wall_dir == DIR_SOUTH:
+            return {"x": cx, "y": y, "z": (r + 1) * CELL_SIZE - eps, "ry": 180.0}
+        if wall_dir == DIR_WEST:
+            return {"x": c * CELL_SIZE + eps, "y": y, "z": cz, "ry": 90.0}
+        return {"x": (c + 1) * CELL_SIZE - eps, "y": y, "z": cz, "ry": -90.0}
+
+    def _pick_floor_posters(
+        self,
+        grid: list[list[int]],
+        start_cell: tuple[int, int],
+        goal_cell: tuple[int, int],
+        actions: list[dict],
+    ) -> list[dict]:
+        """Select 1-2 corridor or dead-end walls along the route to hang retro pixel posters."""
+        route_cells: list[tuple[int, int]] = []
+        seen: set[tuple[int, int]] = {start_cell, goal_cell}
+        for act in actions:
+            if act["kind"] == "move":
+                er = max(0, min(MAZE_ROWS - 1, int(act["z1"] // CELL_SIZE)))
+                ec = max(0, min(MAZE_COLS - 1, int(act["x1"] // CELL_SIZE)))
+                if (er, ec) not in seen:
+                    seen.add((er, ec))
+                    route_cells.append((er, ec))
+
+        candidates: list[tuple[tuple[int, int], int]] = []
+        for cell in route_cells:
+            r, c = cell
+            walls = [d for d in range(4) if (grid[r][c] & _DIR_WALL_BIT[d])]
+            if walls:
+                candidates.append((cell, self._rng.choice(walls)))
+
+        if not candidates:
+            return []
+        self._rng.shuffle(candidates)
+        count = 2 if (len(candidates) >= 2 and self._rng.random() < 0.72) else 1
+        return [
+            self._make_poster_spec(cell, wdir) for cell, wdir in candidates[:count]
+        ]
+
+    def _pick_vedal_seed_cell(
+        self,
+        start_cell: tuple[int, int],
+        goal_cell: tuple[int, int],
+        actions: list[dict],
+    ) -> tuple[int, int] | None:
+        moves = [act for act in actions if act["kind"] == "move"]
+        if len(moves) < 2:
+            return None
+        pick = moves[min(len(moves) - 1, self._rng.randint(1, min(6, len(moves) - 1)))]
+        r = max(0, min(MAZE_ROWS - 1, int(pick["z1"] // CELL_SIZE)))
+        c = max(0, min(MAZE_COLS - 1, int(pick["x1"] // CELL_SIZE)))
+        if (r, c) in (start_cell, goal_cell):
+            return None
+        return (r, c)
+
+    def _spawn_vedal_patrol(
+        self, start_cell: tuple[int, int], *, preferred_dir: int | None = None
+    ) -> None:
+        """Build a connected corridor patrol loop (turning around corners) for Vedal turtle."""
+        if not self._grid or not self._vedal_texture_url:
+            return
+        walk: list[tuple[int, int]] = [start_cell]
+        cur = start_cell
+        prev: tuple[int, int] | None = None
+        for step_i in range(10):
+            r, c = cur
+            open_dirs = [
+                d for d in range(4) if not (self._grid[r][c] & _DIR_WALL_BIT[d])
+            ]
+            if not open_dirs:
+                break
+            if step_i == 0 and preferred_dir in open_dirs:
+                chosen = preferred_dir
+            else:
+                non_back = [
+                    d
+                    for d in open_dirs
+                    if (r + _DIR_DELTAS[d][0], c + _DIR_DELTAS[d][1]) != prev
+                ]
+                chosen = self._rng.choice(non_back if non_back else open_dirs)
+            dr, dc = _DIR_DELTAS[chosen]
+            nxt = (r + dr, c + dc)
+            prev = cur
+            cur = nxt
+            walk.append(cur)
+
+        # Ping-pong back so Vedal continuously patrols along corridors without teleporting
+        if len(walk) >= 2:
+            loop_cells = walk + list(reversed(walk[1:-1]))
+        else:
+            loop_cells = walk
+        self._vedal_path = [
+            ((c + 0.5) * CELL_SIZE, (r + 0.5) * CELL_SIZE) for (r, c) in loop_cells
+        ]
+        self._vedal_seg_idx = 0
+        self._vedal_seg_t = 0.0
+        self._vedal_active = bool(self._vedal_path)
+        if self._vedal_active:
+            vx, vz = self._vedal_path[0]
+            self._vedal_pos = QVector3D(vx, 1.0, vz)
+
+    def _advance_vedal(self, dt: float) -> None:
+        if not self._vedal_active or not self._vedal_path:
+            return
+        if len(self._vedal_path) == 1:
+            vx, vz = self._vedal_path[0]
+            hop = abs(math.sin(self._elapsed * 7.0)) * 1.6
+            self._vedal_pos = QVector3D(vx, 1.0 + hop, vz)
+            self._vedal_roll = math.sin(self._elapsed * 7.0) * 4.5
+            return
+
+        speed = 46.0  # ~0.46 cells/sec leisurely turtle cruise
+        n_pts = len(self._vedal_path)
+        rem = dt * speed
+        while rem > 0.0:
+            p0 = self._vedal_path[self._vedal_seg_idx]
+            p1 = self._vedal_path[(self._vedal_seg_idx + 1) % n_pts]
+            seg_len = max(1.0, math.hypot(p1[0] - p0[0], p1[1] - p0[1]))
+            left_dist = (1.0 - self._vedal_seg_t) * seg_len
+            if rem < left_dist:
+                self._vedal_seg_t += rem / seg_len
+                rem = 0.0
+            else:
+                rem -= left_dist
+                self._vedal_seg_idx = (self._vedal_seg_idx + 1) % n_pts
+                self._vedal_seg_t = 0.0
+
+        p0 = self._vedal_path[self._vedal_seg_idx]
+        p1 = self._vedal_path[(self._vedal_seg_idx + 1) % n_pts]
+        vx = p0[0] + (p1[0] - p0[0]) * self._vedal_seg_t
+        vz = p0[1] + (p1[1] - p0[1]) * self._vedal_seg_t
+        hop = abs(math.sin(self._elapsed * 7.2)) * 1.8
+        self._vedal_pos = QVector3D(vx, 1.0 + hop, vz)
+        self._vedal_roll = math.sin(self._elapsed * 7.2) * 5.0
+
     def _trigger_ceiling_flip(self) -> None:
         """Start a smooth 180-degree camera roll transition (walking on ceiling <-> floor)."""
         self._upside_down = not self._upside_down
@@ -1871,6 +2183,54 @@ class MazeWorldState(QObject):
             self._roll_target += 360.0
         self._roll_elapsed = 0.0
         self._roll_anim_active = True
+
+    # ---- F9 / F10 Debug Verification Actions ----
+
+    @Slot()
+    def triggerDebugEasterEgg(self) -> None:
+        """F9: Spawn Vedal turtle ahead, mount a visible poster ahead, and trigger 180° flip."""
+        if not self._grid:
+            return
+        cur_r = max(0, min(MAZE_ROWS - 1, int(self._camera_pos.z() // CELL_SIZE)))
+        cur_c = max(0, min(MAZE_COLS - 1, int(self._camera_pos.x() // CELL_SIZE)))
+        # Snap current camera yaw to nearest cardinal direction (0=N, 1=W, 2=S, 3=E)
+        yaw_norm = self._camera_yaw % 360.0
+        facing = min(
+            range(4),
+            key=lambda d: abs(((yaw_norm - (_DIR_YAW_DEG[d] % 360.0) + 180.0) % 360.0) - 180.0),
+        )
+
+        # Look 1-2 open cells straight ahead along the visible corridor
+        front = (cur_r, cur_c)
+        for _ in range(2):
+            r, c = front
+            if not (self._grid[r][c] & _DIR_WALL_BIT[facing]):
+                dr, dc = _DIR_DELTAS[facing]
+                front = (r + dr, c + dc)
+            else:
+                break
+
+        # 1. Spawn patrolling Vedal turtle right ahead in view
+        self._spawn_vedal_patrol(front, preferred_dir=facing)
+
+        # 2. Hang an Evil Neuro poster on a visible wall ahead (front wall preferred, else side wall)
+        fr, fc = front
+        wall_order = (facing, (facing + 1) % 4, (facing - 1) % 4, (facing + 2) % 4)
+        for wdir in wall_order:
+            if self._grid[fr][fc] & _DIR_WALL_BIT[wdir]:
+                poster = self._make_poster_spec(front, wdir)
+                self._posters = [*self._posters[:2], poster]
+                break
+
+        # 3. Trigger smooth 180-deg ceiling walk flip
+        self._trigger_ceiling_flip()
+        self.mazeChanged.emit()
+        self.frameUpdated.emit()
+
+    @Slot()
+    def triggerDebugNextFloor(self) -> None:
+        """F10: Immediately descend to the next maze floor and rotate material theme."""
+        self.regenerate_maze(initial_fade=False)
 
     def _on_tick(self) -> None:
         self.step(0.033)
@@ -1943,6 +2303,9 @@ class MazeWorldState(QObject):
                     egg["scale"] = 0.0
                 else:
                     egg["scale"] = max(0.0, 1.0 - _smootherstep(egg["dissolve"]))
+
+        # Advance patrolling Vedal turtle sprite
+        self._advance_vedal(safe_dt)
 
         if self._state == _STATE_FADE_IN:
             self._state_elapsed += safe_dt
@@ -2187,6 +2550,21 @@ class MazeWorldState(QObject):
     def _get_egg1_scale(self) -> float:
         return float(self._eggs[1]["scale"])
 
+    def _get_posters(self) -> list[dict]:
+        return self._posters
+
+    def _get_vedal_visible(self) -> bool:
+        return self._vedal_active
+
+    def _get_vedal_pos(self) -> QVector3D:
+        return self._vedal_pos
+
+    def _get_vedal_roll(self) -> float:
+        return self._vedal_roll
+
+    def _get_vedal_texture_url(self) -> str:
+        return self._vedal_texture_url
+
     elapsed = Property(float, _get_elapsed, notify=frameUpdated)
     level = Property(int, _get_level, notify=mazeChanged)
     themeIndex = Property(int, _get_theme_index, notify=mazeChanged)
@@ -2220,6 +2598,11 @@ class MazeWorldState(QObject):
     egg1Position = Property(QVector3D, _get_egg1_pos, notify=frameUpdated)
     egg1Rotation = Property(QVector3D, _get_egg1_rot, notify=frameUpdated)
     egg1Scale = Property(float, _get_egg1_scale, notify=frameUpdated)
+    posters = Property("QVariantList", _get_posters, notify=mazeChanged)
+    vedalVisible = Property(bool, _get_vedal_visible, notify=frameUpdated)
+    vedalPosition = Property(QVector3D, _get_vedal_pos, notify=frameUpdated)
+    vedalRoll = Property(float, _get_vedal_roll, notify=frameUpdated)
+    vedalTextureUrl = Property(str, _get_vedal_texture_url, notify=mazeChanged)
 
 
 class MazeLayerGeometry(QQuick3DGeometry):
@@ -2297,6 +2680,11 @@ def register_maze_quick3d_types() -> None:
     qmlRegisterType(MazeGoalGeometry, "AquaLumbar3D", 1, 0, "MazeGoalGeometry")
     qmlRegisterType(MazeFlipPolyGeometry, "AquaLumbar3D", 1, 0, "MazeFlipPolyGeometry")
     qmlRegisterType(MazeHaloGeometry, "AquaLumbar3D", 1, 0, "MazeHaloGeometry")
+    qmlRegisterType(MazePosterGeometry, "AquaLumbar3D", 1, 0, "MazePosterGeometry")
+    qmlRegisterType(
+        MazeBillboardQuadGeometry, "AquaLumbar3D", 1, 0, "MazeBillboardQuadGeometry"
+    )
+    qmlRegisterType(MazePosterTextureData, "AquaLumbar3D", 1, 0, "MazePosterTextureData")
     qmlRegisterType(MazeThemeTextureData, "AquaLumbar3D", 1, 0, "MazeThemeTextureData")
     qmlRegisterType(MazeBrickTextureData, "AquaLumbar3D", 1, 0, "MazeBrickTextureData")
     qmlRegisterType(MazeFloorTextureData, "AquaLumbar3D", 1, 0, "MazeFloorTextureData")

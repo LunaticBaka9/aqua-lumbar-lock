@@ -12,6 +12,7 @@ FocusScope {
     readonly property bool useVideoLayer: useAquariumMode && controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool useAquarium3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
     readonly property bool useMaze3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "maze" && !view3DFailed
+    readonly property bool usePipes3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "pipes" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -22,6 +23,11 @@ FocusScope {
     focus: true
 
     Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_F9) {
+            controller.triggerDebugF9()
+        } else if (event.key === Qt.Key_F10) {
+            controller.triggerDebugF10()
+        }
         event.accepted = true
     }
     Keys.onReleased: function(event) {
@@ -47,6 +53,9 @@ FocusScope {
         }
         if (typeof maze3DLoader !== "undefined" && maze3DLoader !== null) {
             maze3DLoader.source = ""
+        }
+        if (typeof pipes3DLoader !== "undefined" && pipes3DLoader !== null) {
+            pipes3DLoader.source = ""
         }
     }
 
@@ -159,6 +168,50 @@ FocusScope {
             property: "screenDevicePixelRatio"
             value: keyGuard.screenDevicePixelRatio
             when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
+        }
+
+        Loader {
+            id: pipes3DLoader
+            anchors.fill: parent
+            asynchronous: true
+            active: controller.locked && keyGuard.usePipes3DLayer
+            visible: active && status === Loader.Ready
+            source: active ? "Pipes3DView.qml" : ""
+            onLoaded: {
+                if (item !== null) {
+                    item.screenGeometry = keyGuard.screenGeometry
+                    item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+                }
+            }
+            onStatusChanged: {
+                if (status === Loader.Error) {
+                    keyGuard.view3DFailed = true
+                    controller.report3DError("Failed to load Pipes3DView.qml on secondary screen")
+                }
+            }
+        }
+
+        Connections {
+            target: pipes3DLoader.item
+            ignoreUnknownSignals: true
+            function onRenderError(errorString) {
+                keyGuard.view3DFailed = true
+                controller.report3DError(errorString)
+            }
+        }
+
+        Binding {
+            target: pipes3DLoader.item
+            property: "screenGeometry"
+            value: keyGuard.screenGeometry
+            when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
+        }
+
+        Binding {
+            target: pipes3DLoader.item
+            property: "screenDevicePixelRatio"
+            value: keyGuard.screenDevicePixelRatio
+            when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
         }
     }
 

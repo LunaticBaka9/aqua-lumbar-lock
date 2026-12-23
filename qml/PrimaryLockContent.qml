@@ -13,6 +13,7 @@ FocusScope {
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool useAquarium3DLayer: controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
     readonly property bool useMaze3DLayer: controller.resolvedBackgroundMode === "maze" && !view3DFailed
+    readonly property bool usePipes3DLayer: controller.resolvedBackgroundMode === "pipes" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -25,6 +26,10 @@ FocusScope {
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_H || event.key === Qt.Key_Tab) {
             keyGuard.hudVisible = !keyGuard.hudVisible
+        } else if (event.key === Qt.Key_F9) {
+            controller.triggerDebugF9()
+        } else if (event.key === Qt.Key_F10) {
+            controller.triggerDebugF10()
         }
         event.accepted = true
     }
@@ -56,6 +61,9 @@ FocusScope {
         }
         if (typeof maze3DLoader !== "undefined" && maze3DLoader !== null) {
             maze3DLoader.source = ""
+        }
+        if (typeof pipes3DLoader !== "undefined" && pipes3DLoader !== null) {
+            pipes3DLoader.source = ""
         }
     }
 
@@ -165,6 +173,75 @@ FocusScope {
         property: "screenDevicePixelRatio"
         value: keyGuard.screenDevicePixelRatio
         when: maze3DLoader.status === Loader.Ready && maze3DLoader.item !== null
+    }
+
+    // Lazy-loaded Qt Quick 3D classic Windows 95/98/XP 3D Pipes layer
+    Loader {
+        id: pipes3DLoader
+        anchors.fill: parent
+        asynchronous: true
+        active: controller.locked && keyGuard.usePipes3DLayer
+        visible: active && status === Loader.Ready
+        source: active ? "Pipes3DView.qml" : ""
+        onLoaded: {
+            if (item !== null) {
+                item.screenGeometry = keyGuard.screenGeometry
+                item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+            }
+        }
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                keyGuard.view3DFailed = true
+                controller.report3DError("Failed to load Pipes3DView.qml")
+            }
+        }
+    }
+
+    Connections {
+        target: pipes3DLoader.item
+        ignoreUnknownSignals: true
+        function onRenderError(errorString) {
+            keyGuard.view3DFailed = true
+            controller.report3DError(errorString)
+        }
+    }
+
+    Binding {
+        target: pipes3DLoader.item
+        property: "screenGeometry"
+        value: keyGuard.screenGeometry
+        when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
+    }
+
+    Binding {
+        target: pipes3DLoader.item
+        property: "screenDevicePixelRatio"
+        value: keyGuard.screenDevicePixelRatio
+        when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
+    }
+
+    // Brief dark-red retro monospace "Filtered." corner flash in 3D Pipes (never overlaps top-right XP HUD)
+    Text {
+        id: filteredFlashText
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.topMargin: 28
+        anchors.leftMargin: 34
+        visible: keyGuard.usePipes3DLayer
+            && typeof pipesWorld !== "undefined"
+            && pipesWorld !== null
+            && pipesWorld.filteredFlashOpacity > 0.005
+        opacity: (typeof pipesWorld !== "undefined" && pipesWorld !== null)
+            ? pipesWorld.filteredFlashOpacity
+            : 0.0
+        text: "Filtered."
+        color: "#C4182E"
+        font.family: "Consolas, DejaVu Sans Mono, monospace"
+        font.pixelSize: 22
+        font.bold: true
+        font.letterSpacing: 1.5
+        style: Text.Outline
+        styleColor: "#28040A"
     }
 
     // Click-anywhere exit layer in Instant Lock Mode
@@ -712,17 +789,19 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 8
-                    text: keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
-                        ? ("画布: 3D Maze 经典三维迷宫 · "
-                            + ((typeof mazeWorld !== "undefined" && mazeWorld !== null)
-                                ? ("第 " + mazeWorld.level + " 层 " + mazeWorld.themeName
-                                    + (mazeWorld.isUpsideDown ? " · 天花板翻转" : ""))
-                                : "第一人称自动巡航"))
-                        : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
-                            ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
-                            : (keyGuard.useVideoLayer
-                                ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
-                                : "画布: 静态水底背景 (低功耗模式) · 实时时钟已叠加"))
+                    text: keyGuard.usePipes3DLayer && pipes3DLoader.status === Loader.Ready
+                        ? "画布: 3D Pipes 经典三维管道 · 实时三维网格生长"
+                        : (keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
+                            ? ("画布: 3D Maze 经典三维迷宫 · "
+                                + ((typeof mazeWorld !== "undefined" && mazeWorld !== null)
+                                    ? ("第 " + mazeWorld.level + " 层 " + mazeWorld.themeName
+                                        + (mazeWorld.isUpsideDown ? " · 天花板翻转" : ""))
+                                    : "第一人称自动巡航"))
+                            : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
+                                ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
+                                : (keyGuard.useVideoLayer
+                                    ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
+                                    : "画布: 静态水底背景 (低功耗模式) · 实时时钟已叠加")))
                     color: "#4B473D"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 11
