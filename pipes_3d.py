@@ -3,12 +3,13 @@
 High-density classic Windows XP configuration:
 - Dense wide 3D integer grid (38x20x22 = 16,720 cells, CELL_STEP=24) spanning dual-monitor views
 - Slender mechanical proportions: PIPE_RADIUS = 0.24 * CELL_STEP, JOINT_RADIUS = 0.31 * CELL_STEP
-- 3 concurrent active pipe cursors growing simultaneously (~45 segments/sec combined) across
-  balanced left/center/right horizontal zones, with 60-95 step per-pipe budgets and 1,200-segment cap
+- 3 concurrent active pipe cursors growing simultaneously (~65 segments/sec combined) across
+  balanced left/center/right horizontal zones, with 60-96 step per-pipe budgets and 3,200-segment
+  / 70% occupancy cap (~49s growth + 2.25s admiration hold ≈ 51-53s per round)
 - 11 independent merged QQuick3DGeometry material buckets (9 vibrant classic colors + Evil obsidian
-  shaft + Evil glowing crimson joints) with dirty-only per-bucket updates for jitter-free FPS
+  shaft + Evil glowing crimson joints) with dirty-only cached QByteArray uploads for jitter-free FPS
 - Scaled low-poly Utah Teapot (~2.5% corners / F10), unlit Nearest evil_sprite.png billboard,
-  2-part glowing crimson Harpoon, and Evil Neuro glitch meme flash + 120ms scanline micro-jitter
+  2-part glowing crimson Harpoon, and clean monospace Evil Neuro corner meme flash
 - Pulled-back elliptical orbiting camera (~1.6x farther, classic ~46-48 deg FOV) + dual-screen
   off-axis FrustumCamera projection
 """
@@ -45,13 +46,13 @@ CELL_STEP = 24.0
 PIPE_RADIUS = round(0.24 * CELL_STEP, 2)   # 5.76 — refined slender pipe shaft
 JOINT_RADIUS = round(0.31 * CELL_STEP, 2)  # 7.44 — crisp ~1.29x ball elbow
 NUM_ACTIVE_PIPES = 3
-MAX_SEGMENTS = 1200
-MAX_OCCUPANCY_RATIO = 0.55
-MAX_CONSECUTIVE_DEAD_ENDS = 60
+MAX_SEGMENTS = 3200
+MAX_OCCUPANCY_RATIO = 0.70
+MAX_CONSECUTIVE_SPAWN_FAILURES = 8
 
-# 3 concurrent pipes * (1 / 0.066s) ~= 45.5 segments/sec (35-50 steps/sec sweet spot)
-_STEP_DURATION = 0.066
-_HOLD_DURATION = 1.80
+# 3 concurrent pipes * (1 / 0.046s) ~= 65.2 segments/sec (55-75 segs/s target; 3200 / 65.2 ~= 49s)
+_STEP_DURATION = 0.046
+_HOLD_DURATION = 2.25
 _FADE_OUT_DURATION = 0.90
 _FADE_IN_DURATION = 0.70
 
@@ -299,7 +300,7 @@ def _append_sphere_mesh(
     center: tuple[float, float, float],
     radius: float,
     *,
-    stacks: int = 7,
+    stacks: int = 6,
     slices: int = 10,
 ) -> int:
     """Append an outward-wound smooth UV sphere elbow/cap at center."""
@@ -705,6 +706,8 @@ class PipesWorldState(QObject):
         # 11 independent geometry buckets (zero color cross-contamination!)
         self._bucket_vbufs: list[bytearray] = [bytearray() for _ in PIPE_BUCKETS]
         self._bucket_ibufs: list[bytearray] = [bytearray() for _ in PIPE_BUCKETS]
+        self._bucket_cached_qv: list[QByteArray | None] = [None for _ in PIPE_BUCKETS]
+        self._bucket_cached_qi: list[QByteArray | None] = [None for _ in PIPE_BUCKETS]
         self._bucket_vcounts: list[int] = [0 for _ in PIPE_BUCKETS]
         self._bucket_revs: list[int] = [0 for _ in PIPE_BUCKETS]
         self._global_mesh_rev = 0
@@ -712,11 +715,11 @@ class PipesWorldState(QObject):
         self._occupied: set[tuple[int, int, int]] = set()
         self._segment_count = 0
         self._pipe_count = 0
-        self._dead_ends = 0
+        self._consecutive_spawn_failures = 0
         self._spawn_zone_idx = 0
         self._last_classic_bucket = -1
 
-        # 3 concurrent active pipe cursors for lively high-density growth (~45 steps/sec)
+        # 3 concurrent active pipe cursors for lively high-density growth (~65 steps/sec)
         self._cursors: list[dict] = [
             self._make_empty_cursor(i) for i in range(NUM_ACTIVE_PIPES)
         ]
@@ -726,14 +729,12 @@ class PipesWorldState(QObject):
         self._harpoons: list[dict] = []
         self._sprites: list[dict] = []
 
-        # Evil Neuro glitch meme flash + 120ms subtle scanline/jitter
+        # Clean monospace Evil Neuro corner meme flash
         self._flash_timer = 0.0
         self._flash_duration = 1.0
         self._flash_opacity = 0.0
         self._flash_text = "Filtered."
         self._flash_is_white = False
-        self._glitch_timer = 0.0
-        self._glitch_intensity = 0.0
 
         # Pulled-back elliptical orbiting camera & cycle fade state
         self._state = _STATE_GROW
@@ -773,17 +774,26 @@ class PipesWorldState(QObject):
         self, bucket_index: int
     ) -> tuple[QByteArray, QByteArray, QVector3D, QVector3D]:
         idx = max(0, min(len(PIPE_BUCKETS) - 1, int(bucket_index)))
+        qv = self._bucket_cached_qv[idx]
+        qi = self._bucket_cached_qi[idx]
+        if qv is None or qi is None:
+            qv = QByteArray(bytes(self._bucket_vbufs[idx]))
+            qi = QByteArray(bytes(self._bucket_ibufs[idx]))
+            self._bucket_cached_qv[idx] = qv
+            self._bucket_cached_qi[idx] = qi
         half_x = GRID_X * CELL_STEP * 0.5 + 48.0
         half_y = GRID_Y * CELL_STEP * 0.5 + 48.0
         half_z = GRID_Z * CELL_STEP * 0.5 + 48.0
         return (
-            QByteArray(bytes(self._bucket_vbufs[idx])),
-            QByteArray(bytes(self._bucket_ibufs[idx])),
+            qv,
+            qi,
             QVector3D(-half_x, -half_y, -half_z),
             QVector3D(half_x, half_y, half_z),
         )
 
     def _bump_bucket(self, idx: int) -> None:
+        self._bucket_cached_qv[idx] = None
+        self._bucket_cached_qi[idx] = None
         self._bucket_revs[idx] += 1
         self._global_mesh_rev += 1
 
@@ -851,6 +861,8 @@ class PipesWorldState(QObject):
         for i in range(len(PIPE_BUCKETS)):
             self._bucket_vbufs[i].clear()
             self._bucket_ibufs[i].clear()
+            self._bucket_cached_qv[i] = None
+            self._bucket_cached_qi[i] = None
             self._bucket_vcounts[i] = 0
             self._bucket_revs[i] += 1
         self._global_mesh_rev += 1
@@ -858,7 +870,7 @@ class PipesWorldState(QObject):
         self._occupied.clear()
         self._segment_count = 0
         self._pipe_count = 0
-        self._dead_ends = 0
+        self._consecutive_spawn_failures = 0
         self._spawn_zone_idx = 0
         self._teapots = []
         self._harpoons = []
@@ -900,16 +912,13 @@ class PipesWorldState(QObject):
         return out
 
     def _trigger_evil_flash(
-        self, *, text: str | None = None, duration: float = 1.05, glitch: bool = True
+        self, *, text: str | None = None, duration: float = 1.05
     ) -> None:
         self._flash_text = text if text is not None else self._rng.choice(_EVIL_MEME_POOL)
         self._flash_is_white = self._rng.random() < 0.30
         self._flash_duration = max(0.75, min(1.35, float(duration)))
         self._flash_timer = self._flash_duration
         self._flash_opacity = 1.0
-        if glitch:
-            self._glitch_timer = 0.12
-            self._glitch_intensity = 1.0
 
     def _pick_cursor_palette(
         self, cur: dict, *, force_evil: bool = False, force_classic: bool = False
@@ -1013,7 +1022,7 @@ class PipesWorldState(QObject):
                             if self._in_bounds(*c):
                                 candidates.append(c)
 
-        for attempt in range(110):
+        for attempt in range(120):
             if attempt < len(candidates):
                 gx, gy, gz = candidates[attempt]
             elif attempt < len(candidates) + 40:
@@ -1044,6 +1053,7 @@ class PipesWorldState(QObject):
             cur["progress"] = 0.0
             cur["pipe_segments"] = 0
             self._pipe_count += 1
+            self._consecutive_spawn_failures = 0
 
             # Mandatory starting endcap sphere at P0
             self._append_sphere_to_bucket(
@@ -1053,6 +1063,7 @@ class PipesWorldState(QObject):
             return True
 
         cur["active"] = False
+        self._consecutive_spawn_failures += 1
         return False
 
     @staticmethod
@@ -1082,7 +1093,7 @@ class PipesWorldState(QObject):
     def _spawn_teapot_at(
         self, world_pt: tuple[float, float, float], *, color_hex: str
     ) -> None:
-        if len(self._teapots) >= 18:
+        if len(self._teapots) >= 32:
             return
         self._teapots = [
             *self._teapots,
@@ -1097,7 +1108,7 @@ class PipesWorldState(QObject):
         self.propsChanged.emit()
 
     def _spawn_harpoon_at(self, world_pt: tuple[float, float, float]) -> None:
-        if len(self._harpoons) >= 10:
+        if len(self._harpoons) >= 16:
             return
         self._harpoons = [
             *self._harpoons,
@@ -1113,7 +1124,7 @@ class PipesWorldState(QObject):
         self.propsChanged.emit()
 
     def _spawn_sprite_at(self, world_pt: tuple[float, float, float]) -> None:
-        if not self._evil_sprite_url or len(self._sprites) >= 8:
+        if not self._evil_sprite_url or len(self._sprites) >= 12:
             return
         self._sprites = [
             *self._sprites,
@@ -1151,14 +1162,16 @@ class PipesWorldState(QObject):
         hit_budget = cur["pipe_segments"] >= cur["pipe_budget"]
         if not nbrs or hit_budget:
             self._append_sphere_to_bucket(cur["joint_bucket"], p1, JOINT_RADIUS)
-            if not nbrs:
-                self._dead_ends += 1
-            if (
-                self._dead_ends >= MAX_CONSECUTIVE_DEAD_ENDS
-                or not self._start_pipe_on_cursor(cur)
-            ):
+            spawned = self._start_pipe_on_cursor(cur)
+            if not spawned:
                 cur["active"] = False
-                if not any(c["active"] for c in self._cursors):
+                if (
+                    self._consecutive_spawn_failures >= MAX_CONSECUTIVE_SPAWN_FAILURES
+                    or not any(c["active"] for c in self._cursors)
+                ):
+                    for other in self._cursors:
+                        if other is not cur and other["active"]:
+                            self._seal_cursor_cleanly(other)
                     self._state = _STATE_HOLD
                     self._state_elapsed = 0.0
                     return True
@@ -1229,7 +1242,7 @@ class PipesWorldState(QObject):
 
     @Slot(float)
     def step(self, dt: float) -> None:
-        """Advance all 3 concurrent pipes, orbiting camera, Evil flash/glitch & fade cycle."""
+        """Advance all 3 concurrent pipes, orbiting camera, Evil meme flash & fade cycle."""
         safe_dt = max(0.0, min(0.1, float(dt)))
         self._elapsed += safe_dt
         self._update_camera()
@@ -1245,12 +1258,6 @@ class PipesWorldState(QObject):
                 self._flash_opacity = 1.0
         else:
             self._flash_opacity = 0.0
-
-        if self._glitch_timer > 0.0:
-            self._glitch_timer = max(0.0, self._glitch_timer - safe_dt)
-            self._glitch_intensity = self._glitch_timer / 0.12
-        else:
-            self._glitch_intensity = 0.0
 
         buckets_dirty = False
         if self._state == _STATE_FADE_IN:
@@ -1332,7 +1339,7 @@ class PipesWorldState(QObject):
         cur["pipe_budget"] = cur["pipe_segments"] + self._rng.randint(24, 38)
         cur["progress"] = 0.0
         self._update_cursor_head(cur)
-        self._trigger_evil_flash(duration=1.10, glitch=True)
+        self._trigger_evil_flash(duration=1.10)
         self.bucketsUpdated.emit()
         self.frameUpdated.emit()
         logger.info(
@@ -1504,9 +1511,6 @@ class PipesWorldState(QObject):
     def _get_flash_is_white(self) -> bool:
         return self._flash_is_white
 
-    def _get_glitch_intensity(self) -> float:
-        return self._glitch_intensity
-
     def _get_teapots(self) -> list[dict]:
         return self._teapots
 
@@ -1572,7 +1576,6 @@ class PipesWorldState(QObject):
     filteredFlashOpacity = Property(float, _get_flash_opacity, notify=frameUpdated)
     filteredFlashText = Property(str, _get_flash_text, notify=frameUpdated)
     filteredFlashIsWhite = Property(bool, _get_flash_is_white, notify=frameUpdated)
-    glitchIntensity = Property(float, _get_glitch_intensity, notify=frameUpdated)
     teapots = Property("QVariantList", _get_teapots, notify=propsChanged)
     harpoons = Property("QVariantList", _get_harpoons, notify=propsChanged)
     sprites = Property("QVariantList", _get_sprites, notify=propsChanged)

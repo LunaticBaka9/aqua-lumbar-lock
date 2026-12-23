@@ -39,8 +39,6 @@ Item {
         )
         : ({ left: -5.0, right: 5.0, bottom: -2.8, top: 2.8, near: 12.0, far: 3200.0 })
 
-    readonly property real glitchStrength: world ? world.glitchIntensity : 0.0
-
     // Shared static geometries for active growing tip, Utah Teapot, 2-part Harpoon & Evil sprite
     PipesHeadCylinderGeometry { id: headCylinderGeometry }
     PipesTeapotGeometry { id: teapotGeometry }
@@ -77,18 +75,9 @@ Item {
         }
     }
 
-    // Pure black backdrop behind View3D so micro-jitter never exposes gaps
-    Rectangle {
-        anchors.fill: parent
-        color: "#000000"
-    }
-
     View3D {
         id: view3d
-        x: root.glitchStrength > 0.01 ? Math.sin((root.world ? root.world.elapsed : 0.0) * 190.0) * 3.5 * root.glitchStrength : 0.0
-        y: 0
-        width: parent.width
-        height: parent.height
+        anchors.fill: parent
         renderMode: View3D.Offscreen
         explicitTextureWidth: Math.max(1, Math.round(width * root.effectiveDpr))
         explicitTextureHeight: Math.max(1, Math.round(height * root.effectiveDpr))
@@ -321,31 +310,11 @@ Item {
                         minFilter: Texture.Nearest
                         mipFilter: Texture.None
                         generateMipmaps: false
+                        tilingModeHorizontal: Texture.ClampToEdge
+                        tilingModeVertical: Texture.ClampToEdge
                     }
                 }
             }
-        }
-    }
-
-    // Brief 120ms subtle crimson scanline glitch accent when an Evil Neuro easter egg triggers
-    Item {
-        anchors.fill: parent
-        visible: root.glitchStrength > 0.01
-        opacity: root.glitchStrength * 0.45
-
-        Rectangle {
-            x: 0
-            y: parent.height * 0.28
-            width: parent.width
-            height: 2
-            color: "#E81530"
-        }
-        Rectangle {
-            x: 0
-            y: parent.height * 0.71
-            width: parent.width
-            height: 3
-            color: "#9E0D22"
         }
     }
 
