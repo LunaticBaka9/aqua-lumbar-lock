@@ -39,10 +39,13 @@ Item {
         )
         : ({ left: -4.0, right: 4.0, bottom: -2.25, top: 2.25, near: 10.0, far: 2600.0 })
 
-    // Shared static low-poly geometries for active head, Utah Teapot, Harpoon, and Evil sprite plaque
+    readonly property real glitchStrength: world ? world.glitchIntensity : 0.0
+
+    // Shared static geometries for active growing tip, Utah Teapot, 2-part Harpoon & Evil sprite
     PipesHeadCylinderGeometry { id: headCylinderGeometry }
     PipesTeapotGeometry { id: teapotGeometry }
-    PipesHarpoonGeometry { id: harpoonGeometry }
+    PipesHarpoonShaftGeometry { id: harpoonShaftGeometry }
+    PipesHarpoonBladeGeometry { id: harpoonBladeGeometry }
     PipesSpriteQuadGeometry { id: spriteQuadGeometry }
 
     Component.onCompleted: checkRhiSupport()
@@ -74,9 +77,18 @@ Item {
         }
     }
 
+    // Pure black backdrop behind View3D so micro-jitter never exposes gaps
+    Rectangle {
+        anchors.fill: parent
+        color: "#000000"
+    }
+
     View3D {
         id: view3d
-        anchors.fill: parent
+        x: root.glitchStrength > 0.01 ? Math.sin((root.world ? root.world.elapsed : 0.0) * 190.0) * 3.5 * root.glitchStrength : 0.0
+        y: 0
+        width: parent.width
+        height: parent.height
         renderMode: View3D.Offscreen
         explicitTextureWidth: Math.max(1, Math.round(width * root.effectiveDpr))
         explicitTextureHeight: Math.max(1, Math.round(height * root.effectiveDpr))
@@ -88,14 +100,15 @@ Item {
             antialiasingQuality: SceneEnvironment.Medium
             temporalAAEnabled: false
             aoEnabled: false
-            tonemapMode: SceneEnvironment.TonemapModeFilmic
+            // Crisp vibrant 90s OpenGL Blinn-Phong colors & sharp white specular highlights
+            tonemapMode: SceneEnvironment.TonemapModeLinear
         }
 
         // Seamless single-screen or dual-screen off-axis orbiting FrustumCamera
         FrustumCamera {
             id: mainCamera
-            position: root.world ? root.world.cameraPosition : Qt.vector3d(0, 60, 480)
-            eulerRotation: root.world ? root.world.cameraRotation : Qt.vector3d(-6, 0, 0)
+            position: root.world ? root.world.cameraPosition : Qt.vector3d(0, 24, 390)
+            eulerRotation: root.world ? root.world.cameraRotation : Qt.vector3d(-3.5, 0, 0)
             clipNear: root.frustumBounds.near
             clipFar: root.frustumBounds.far
             left: root.frustumBounds.left
@@ -104,46 +117,66 @@ Item {
             top: root.frustumBounds.top
         }
 
-        // Multi-directional glossy studio lighting (Win95 OpenGL specular plastic/metal vibe)
+        // 1. Bright overhead-front-left key directional light + clean subtle ambient
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-38, -32, 0)
+            eulerRotation: Qt.vector3d(-34, -28, 0)
             color: "#FFFFFF"
-            brightness: 1.45
-            ambientColor: "#14161D"
+            brightness: 2.15
+            ambientColor: "#2C303D"
         }
 
+        // 2. Camera-following frontal fill light: creates crisp glossy white highlight bar on every pipe
         DirectionalLight {
-            eulerRotation: Qt.vector3d(24, 142, 0)
-            color: "#8EB8FF"
-            brightness: 0.72
+            eulerRotation: mainCamera.eulerRotation
+            color: "#FFFFFF"
+            brightness: 1.50
         }
 
+        // 3. Cool right-side specular rim light for rich cylindrical curvature
         DirectionalLight {
-            eulerRotation: Qt.vector3d(52, -125, 0)
-            color: "#FFD2B8"
-            brightness: 0.48
+            eulerRotation: Qt.vector3d(18, 138, 0)
+            color: "#A4CCFF"
+            brightness: 0.95
         }
 
-        // 1. All finalized pipe segments & sphere elbow joints in ONE single merged draw call
-        Model {
-            id: mergedPipesModel
-            geometry: PipesMergedGeometry {
-                world: root.world
-                revision: root.world ? root.world.meshRevision : 0
-            }
-            materials: PrincipledMaterial {
-                vertexColorsEnabled: true
-                baseColor: "#FFFFFF"
-                cullMode: Material.BackFaceCulling
-                roughness: 0.18
-                metalness: 0.36
-                specularAmount: 0.96
-                clearcoatAmount: 0.52
-                clearcoatRoughnessAmount: 0.12
+        // 4. Warm underside bounce light so lower arcs stay vivid rather than muddy
+        DirectionalLight {
+            eulerRotation: Qt.vector3d(52, -135, 0)
+            color: "#FFE0C2"
+            brightness: 0.68
+        }
+
+        // 11 Dedicated Material Buckets (9 classic vibrant colors + Evil obsidian shaft + Evil emissive crimson joints)
+        Repeater3D {
+            model: root.world ? root.world.buckets : []
+
+            Model {
+                id: bucketModel
+                required property var modelData
+                geometry: PipesBucketGeometry {
+                    world: root.world
+                    bucketIndex: bucketModel.modelData.bucketIndex
+                    revision: (root.world && root.world.bucketRevisions.length > bucketModel.modelData.bucketIndex)
+                        ? root.world.bucketRevisions[bucketModel.modelData.bucketIndex]
+                        : 0
+                }
+                materials: PrincipledMaterial {
+                    vertexColorsEnabled: false
+                    baseColor: bucketModel.modelData.color
+                    cullMode: Material.BackFaceCulling
+                    roughness: bucketModel.modelData.roughness
+                    metalness: bucketModel.modelData.metalness
+                    specularAmount: bucketModel.modelData.specular
+                    emissiveFactor: Qt.vector3d(
+                        bucketModel.modelData.emR,
+                        bucketModel.modelData.emG,
+                        bucketModel.modelData.emB
+                    )
+                }
             }
         }
 
-        // 2. Actively growing pipe head cylinder (smooth 30fps extension without full re-upload)
+        // Actively growing pipe front tip cylinder (smooth 30fps extension matching current pipe bucket)
         Model {
             id: activePipeHead
             visible: root.world ? root.world.headVisible : false
@@ -153,17 +186,15 @@ Item {
             geometry: headCylinderGeometry
             materials: PrincipledMaterial {
                 vertexColorsEnabled: false
-                baseColor: root.world ? root.world.headColor : "#1FBDEA"
+                baseColor: root.world ? root.world.headColor : "#12E0F0"
                 cullMode: Material.BackFaceCulling
-                roughness: 0.18
-                metalness: 0.36
-                specularAmount: 0.96
-                clearcoatAmount: 0.52
-                clearcoatRoughnessAmount: 0.12
+                roughness: root.world ? root.world.headRoughness : 0.17
+                metalness: root.world ? root.world.headMetalness : 0.08
+                specularAmount: 1.0
             }
         }
 
-        // 3. Rare classic Utah Teapot corner joints (~2.5% probability or F10)
+        // Classic Utah Teapot corner joints (~2.5% probability or F10) inheriting pipe high-gloss color
         Repeater3D {
             model: root.world ? root.world.teapots : []
 
@@ -171,27 +202,25 @@ Item {
                 id: teapotModel
                 required property var modelData
                 position: Qt.vector3d(modelData.x, modelData.y, modelData.z)
-                eulerRotation: Qt.vector3d(0.0, modelData.ry + (root.world ? root.world.elapsed * 22.0 : 0.0), 0.0)
+                eulerRotation: Qt.vector3d(0.0, modelData.ry + (root.world ? root.world.elapsed * 24.0 : 0.0), 0.0)
                 geometry: teapotGeometry
                 materials: PrincipledMaterial {
                     vertexColorsEnabled: false
                     baseColor: teapotModel.modelData.color
-                    cullMode: Material.NoCulling
+                    cullMode: Material.BackFaceCulling
                     roughness: 0.16
-                    metalness: 0.42
-                    specularAmount: 0.98
-                    clearcoatAmount: 0.60
-                    clearcoatRoughnessAmount: 0.10
+                    metalness: 0.18
+                    specularAmount: 1.0
                 }
             }
         }
 
-        // 4. Rare Evil Neuro black-red Harpoon corner props (~2% or F9)
+        // Evil Neuro 2-part Black-Red Harpoon piercing corner elbows (glossy obsidian shaft + glowing crimson blade)
         Repeater3D {
             model: root.world ? root.world.harpoons : []
 
-            Model {
-                id: harpoonModel
+            Node {
+                id: harpoonNode
                 required property var modelData
                 position: Qt.vector3d(modelData.x, modelData.y, modelData.z)
                 eulerRotation: Qt.vector3d(
@@ -199,20 +228,36 @@ Item {
                     modelData.ry + (root.world ? root.world.elapsed * 32.0 : 0.0),
                     modelData.rz
                 )
-                geometry: harpoonGeometry
-                materials: PrincipledMaterial {
-                    vertexColorsEnabled: true
-                    baseColor: "#FFFFFF"
-                    cullMode: Material.BackFaceCulling
-                    roughness: 0.22
-                    metalness: 0.58
-                    specularAmount: 0.95
-                    emissiveFactor: Qt.vector3d(0.10, 0.01, 0.02)
+
+                Model {
+                    geometry: harpoonShaftGeometry
+                    materials: PrincipledMaterial {
+                        vertexColorsEnabled: false
+                        baseColor: "#322E3D"
+                        cullMode: Material.BackFaceCulling
+                        roughness: 0.18
+                        metalness: 0.24
+                        specularAmount: 1.0
+                        emissiveFactor: Qt.vector3d(0.04, 0.03, 0.05)
+                    }
+                }
+
+                Model {
+                    geometry: harpoonBladeGeometry
+                    materials: PrincipledMaterial {
+                        vertexColorsEnabled: false
+                        baseColor: "#FF1A38"
+                        cullMode: Material.BackFaceCulling
+                        roughness: 0.15
+                        metalness: 0.16
+                        specularAmount: 1.0
+                        emissiveFactor: Qt.vector3d(0.88, 0.06, 0.12)
+                    }
                 }
             }
         }
 
-        // 5. Rare Evil Neuro floating evil_sprite.png billboard plaques (~2% or F9)
+        // Evil Neuro unlit Nearest-filtered evil_sprite.png billboard floating clearly above elbow
         Repeater3D {
             model: root.world ? root.world.sprites : []
 
@@ -221,13 +266,18 @@ Item {
                 required property var modelData
                 position: Qt.vector3d(
                     modelData.x,
-                    modelData.y + Math.sin((root.world ? root.world.elapsed : 0.0) * 2.8) * 3.0,
+                    modelData.y + Math.sin((root.world ? root.world.elapsed : 0.0) * 3.0 + modelData.phase) * 3.8,
                     modelData.z
                 )
-                eulerRotation: Qt.vector3d(0.0, root.world ? root.world.cameraYaw : 0.0, 0.0)
+                eulerRotation: Qt.vector3d(
+                    root.world ? root.world.cameraPitch : 0.0,
+                    root.world ? root.world.cameraYaw : 0.0,
+                    0.0
+                )
                 geometry: spriteQuadGeometry
                 materials: PrincipledMaterial {
                     lighting: PrincipledMaterial.NoLighting
+                    vertexColorsEnabled: false
                     cullMode: Material.NoCulling
                     alphaMode: PrincipledMaterial.Blend
                     baseColor: "#FFFFFF"
@@ -240,6 +290,28 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // Brief 120ms subtle crimson scanline glitch accent when an Evil Neuro easter egg triggers
+    Item {
+        anchors.fill: parent
+        visible: root.glitchStrength > 0.01
+        opacity: root.glitchStrength * 0.45
+
+        Rectangle {
+            x: 0
+            y: parent.height * 0.28
+            width: parent.width
+            height: 2
+            color: "#E81530"
+        }
+        Rectangle {
+            x: 0
+            y: parent.height * 0.71
+            width: parent.width
+            height: 3
+            color: "#9E0D22"
         }
     }
 

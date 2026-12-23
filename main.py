@@ -608,7 +608,12 @@ class PomodoroController(QObject):
             )
         elif mode == SCREENSAVER_PIPES and self._pipes_world is not None:
             self._pipes_world.triggerDebugTeapot()
-            logger.info("Debug F10: spawned Utah Teapot at current 3D Pipes corner.")
+            logger.info(
+                "Debug F10: spawned Utah Teapot (pipes=%d, segments=%d, sprite=%s).",
+                self._pipes_world.pipeCount,
+                self._pipes_world.segmentCount,
+                self._pipes_world.evilSpriteUrl,
+            )
 
     @Slot(str)
     def reportVideoError(self, error_string: str) -> None:

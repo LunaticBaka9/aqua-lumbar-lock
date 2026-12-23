@@ -22,6 +22,7 @@ FocusScope {
         : ((hostWindow && hostWindow.devicePixelRatio > 0) ? hostWindow.devicePixelRatio : 1.0)
 
     focus: true
+    Component.onCompleted: forceActiveFocus()
 
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_H || event.key === Qt.Key_Tab) {
@@ -220,7 +221,7 @@ FocusScope {
         when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
     }
 
-    // Brief dark-red retro monospace "Filtered." corner flash in 3D Pipes (never overlaps top-right XP HUD)
+    // Brief retro monospace Evil Neuro meme glitch flash on primary screen (top-left, clear of XP HUD)
     Text {
         id: filteredFlashText
         anchors.top: parent.top
@@ -234,14 +235,18 @@ FocusScope {
         opacity: (typeof pipesWorld !== "undefined" && pipesWorld !== null)
             ? pipesWorld.filteredFlashOpacity
             : 0.0
-        text: "Filtered."
-        color: "#C4182E"
+        text: (typeof pipesWorld !== "undefined" && pipesWorld !== null)
+            ? pipesWorld.filteredFlashText
+            : "Filtered."
+        color: (typeof pipesWorld !== "undefined" && pipesWorld !== null && pipesWorld.filteredFlashIsWhite)
+            ? "#F2E9EC"
+            : "#D81834"
         font.family: "Consolas, DejaVu Sans Mono, monospace"
-        font.pixelSize: 22
+        font.pixelSize: 24
         font.bold: true
-        font.letterSpacing: 1.5
+        font.letterSpacing: 1.6
         style: Text.Outline
-        styleColor: "#28040A"
+        styleColor: "#1E0207"
     }
 
     // Click-anywhere exit layer in Instant Lock Mode

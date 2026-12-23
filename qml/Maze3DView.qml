@@ -407,12 +407,10 @@ Item {
             )
             geometry: vedalQuadGeometry
             materials: PrincipledMaterial {
+                lighting: PrincipledMaterial.NoLighting
                 cullMode: Material.NoCulling
                 alphaMode: PrincipledMaterial.Blend
-                roughness: 0.85
-                metalness: 0.0
-                baseColor: "#DCDCDC"
-                emissiveFactor: Qt.vector3d(0.10, 0.14, 0.10)
+                baseColor: "#D6E0D6"
                 baseColorMap: Texture {
                     source: root.world ? root.world.vedalTextureUrl : ""
                     magFilter: Texture.Nearest
