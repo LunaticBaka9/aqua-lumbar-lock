@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from platform_compat import resolve_resource
+from platform_compat import get_user_cache_dir, resolve_resource
 
 logger = logging.getLogger("aqua-lumbar-lock.easter-eggs")
 
@@ -383,8 +383,14 @@ def ensure_easter_egg_assets(
     *, force_download: bool = False, only_filenames: set[str] | None = None
 ) -> dict[str, dict[str, str]]:
     """Download & convert easter egg assets to RGBA PNG, falling back to pixel art on failure."""
-    out_dir = resolve_resource("assets", "easter_eggs")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    bundled_dir = resolve_resource("assets", "easter_eggs")
+    user_dir = get_user_cache_dir("easter_eggs")
+    out_dir = bundled_dir
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        out_dir = user_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
     report: dict[str, dict[str, str]] = {}
 
     from PIL import Image
@@ -393,16 +399,22 @@ def ensure_easter_egg_assets(
         filename = spec["filename"]
         if only_filenames is not None and filename not in only_filenames:
             continue
+        bundled_dest = bundled_dir / filename
+        user_dest = user_dir / filename
+        if not force_download:
+            for existing in (bundled_dest, user_dest):
+                if existing.is_file() and existing.stat().st_size > 0:
+                    with Image.open(existing) as im:
+                        report[filename] = {
+                            "status": "cached",
+                            "path": str(existing),
+                            "size": f"{im.width}x{im.height}",
+                            "mode": im.mode,
+                        }
+                    break
+            if filename in report:
+                continue
         dest = out_dir / filename
-        if dest.is_file() and dest.stat().st_size > 0 and not force_download:
-            with Image.open(dest) as im:
-                report[filename] = {
-                    "status": "cached",
-                    "path": str(dest),
-                    "size": f"{im.width}x{im.height}",
-                    "mode": im.mode,
-                }
-            continue
 
         downloaded_ok = False
         err_msgs: list[str] = []
@@ -449,7 +461,10 @@ def ensure_easter_egg_assets(
 
 
 def get_easter_egg_path(filename: str) -> Path:
-    return resolve_resource("assets", "easter_eggs", filename)
+    bundled = resolve_resource("assets", "easter_eggs", filename)
+    if bundled.is_file():
+        return bundled
+    return get_user_cache_dir("easter_eggs", filename)
 
 
 if __name__ == "__main__":

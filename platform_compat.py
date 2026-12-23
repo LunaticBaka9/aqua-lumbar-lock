@@ -32,6 +32,17 @@ def resolve_resource(*parts: str) -> Path:
     return get_bundle_dir().joinpath(*parts)
 
 
+def get_user_cache_dir(*parts: str) -> Path:
+    """Return a guaranteed writable per-user cache directory on Linux and Windows."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        root = Path(base) if base else (Path.home() / "AppData" / "Local")
+    else:
+        base = os.environ.get("XDG_CACHE_HOME")
+        root = Path(base) if base else (Path.home() / ".cache")
+    return root.joinpath("aqua-lumbar-lock", *parts)
+
+
 def detect_session_type() -> str:
     """Return 'offscreen', 'windows', 'wayland', 'x11', or 'unknown'."""
     qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
@@ -97,11 +108,18 @@ def supports_quick3d() -> bool:
         return False
 
     try:
-        import PySide6.QtQuick3D  # noqa: F401
+        import PySide6
+        import PySide6.QtQuick3D
     except ImportError:
         return False
 
-    qml_paths = [Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.QmlImportsPath))]
+    qml_paths = [
+        Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.QmlImportsPath)),
+        Path(PySide6.__file__).resolve().parent / "Qt" / "qml",
+        Path(PySide6.__file__).resolve().parent / "qml",
+        get_bundle_dir() / "PySide6" / "Qt" / "qml",
+        get_bundle_dir() / "PySide6" / "qml",
+    ]
     sep = ";" if sys.platform == "win32" else ":"
     for env_key in ("QML2_IMPORT_PATH", "QML_IMPORT_PATH"):
         for extra in os.environ.get(env_key, "").split(sep):

@@ -23,6 +23,7 @@ import logging
 import math
 import random
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +40,7 @@ from PySide6.QtGui import QVector3D
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick3D import QQuick3DGeometry
 
-from platform_compat import resolve_resource
+from platform_compat import get_user_cache_dir, resolve_resource
 
 logger = logging.getLogger("aqua-lumbar-lock.retro3d")
 
@@ -979,16 +980,21 @@ def _build_extruded_logo_meshes_uncached(png_path: Path) -> dict[str, object]:
 
 
 def load_or_build_logo_mesh(png_path: Path) -> dict[str, object]:
-    """Load extruded 3D logo mesh from local .npz cache, or build & cache it on first use."""
-    cache_dir = resolve_resource("assets", "logos", ".cache")
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    """Load extruded 3D logo mesh from bundled/user .npz cache, or build & cache it."""
     stat = png_path.stat()
     cache_name = (
         f"{png_path.stem}_v{_MESH_CACHE_VERSION}_{stat.st_mtime_ns}_{stat.st_size}.npz"
     )
-    cache_path = cache_dir / cache_name
+    user_cache_dir = get_user_cache_dir("retro3d")
+    bundled_cache_dir = resolve_resource("assets", "logos", ".cache")
+    read_candidates = (
+        user_cache_dir / cache_name,
+        bundled_cache_dir / cache_name,
+    )
 
-    if cache_path.is_file():
+    for cache_path in read_candidates:
+        if not cache_path.is_file():
+            continue
         try:
             with np.load(cache_path, allow_pickle=False) as z:
                 meta = z["meta"]
@@ -1029,7 +1035,10 @@ def load_or_build_logo_mesh(png_path: Path) -> dict[str, object]:
         ],
         dtype=np.float64,
     )
+    write_dir = user_cache_dir if getattr(sys, "frozen", False) else bundled_cache_dir
+    cache_path = write_dir / cache_name
     try:
+        write_dir.mkdir(parents=True, exist_ok=True)
         np.savez(
             cache_path,
             cap_v=np.frombuffer(built["cap_vbytes"], dtype=np.uint8),
@@ -1040,8 +1049,22 @@ def load_or_build_logo_mesh(png_path: Path) -> dict[str, object]:
             bmax=np.array(built["bmax"], dtype=np.float32),
             meta=meta,
         )
-    except OSError as exc:
-        logger.warning("Could not write Retro 3D mesh cache %s: %s", cache_path, exc)
+    except OSError:
+        try:
+            user_cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_path = user_cache_dir / cache_name
+            np.savez(
+                cache_path,
+                cap_v=np.frombuffer(built["cap_vbytes"], dtype=np.uint8),
+                cap_i=np.frombuffer(built["cap_ibytes"], dtype=np.uint8),
+                side_v=np.frombuffer(built["side_vbytes"], dtype=np.uint8),
+                side_i=np.frombuffer(built["side_ibytes"], dtype=np.uint8),
+                bmin=np.array(built["bmin"], dtype=np.float32),
+                bmax=np.array(built["bmax"], dtype=np.float32),
+                meta=meta,
+            )
+        except OSError as exc:
+            logger.warning("Could not write Retro 3D mesh cache %s: %s", cache_path, exc)
 
     built["cache_path"] = str(cache_path)
     built["cache_hit"] = False

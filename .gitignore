@@ -2,13 +2,19 @@
 __pycache__/
 *.py[cod]
 .venv/
+.build-venv/
 .ruff_cache/
 
 # Local generated 3D mesh caches
 assets/logos/.cache/
 
-# Packaging build outputs
+# Packaging build outputs & release artifacts
 build/
 dist/
+AppDir/
+release_artifacts/
+packaging_tmp/
 *.spec
-AquaLumbarLock.exe
+*.exe
+*.AppImage
+*.zip
