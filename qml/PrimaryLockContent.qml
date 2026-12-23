@@ -7,8 +7,11 @@ FocusScope {
 
     property bool videoFailed: false
     property bool view3DFailed: false
-    property bool hudVisible: true
+    property bool hudVisible: false
     property bool hudAutoRestoredForUnlock: false
+    property bool tipShownByMouse: false
+    property real lastMouseX: -1
+    property real lastMouseY: -1
 
     readonly property bool useVideoLayer: controller.resolvedBackgroundMode === "video" && !videoFailed
     readonly property bool useAquarium3DLayer: controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
@@ -49,13 +52,50 @@ FocusScope {
         target: controller
         function onStateChanged() {
             if (!controller.locked) {
-                keyGuard.hudVisible = true
+                keyGuard.hudVisible = false
                 keyGuard.hudAutoRestoredForUnlock = false
+                keyGuard.tipShownByMouse = false
+                keyGuard.lastMouseX = -1
+                keyGuard.lastMouseY = -1
+                tipAutoHideTimer.stop()
                 keyGuard.videoFailed = false
                 keyGuard.view3DFailed = false
             } else if (controller.breakReadyToUnlock && !keyGuard.hudAutoRestoredForUnlock) {
                 keyGuard.hudVisible = true
                 keyGuard.hudAutoRestoredForUnlock = true
+            }
+        }
+    }
+
+    // Auto-fade bottom-left tips pill 30s after the last mouse movement
+    Timer {
+        id: tipAutoHideTimer
+        interval: 30000
+        repeat: false
+        onTriggered: {
+            keyGuard.tipShownByMouse = false
+        }
+    }
+
+    // Passive full-screen pointer watcher: reveals bottom-left tips only when mouse actually moves
+    HoverHandler {
+        id: globalMouseWatcher
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onPointChanged: {
+            var px = point.position.x
+            var py = point.position.y
+            if (keyGuard.lastMouseX < 0) {
+                keyGuard.lastMouseX = px
+                keyGuard.lastMouseY = py
+                return
+            }
+            var dx = px - keyGuard.lastMouseX
+            var dy = py - keyGuard.lastMouseY
+            if (dx * dx + dy * dy >= 9.0) {
+                keyGuard.lastMouseX = px
+                keyGuard.lastMouseY = py
+                keyGuard.tipShownByMouse = true
+                tipAutoHideTimer.restart()
             }
         }
     }
@@ -379,10 +419,12 @@ FocusScope {
         anchors.bottomMargin: 42
     }
 
-    // Bottom-left floating XP status pill (instant exit hint + double-click to restore hidden HUD)
+    // Bottom-left floating XP tips pill: hidden by default, shown on mouse movement, fades after 30s
     Rectangle {
         id: bottomLeftPill
-        visible: controller.instantMode || !keyGuard.hudVisible
+        readonly property bool pillShouldShow: (controller.instantMode || !keyGuard.hudVisible) && keyGuard.tipShownByMouse
+        opacity: pillShouldShow ? 1.0 : 0.0
+        visible: opacity > 0.005
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.leftMargin: 28
@@ -393,6 +435,13 @@ FocusScope {
         color: "#F2FFFFE1"
         border.color: "#4A4A4A"
         border.width: 1.5
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: bottomLeftPill.pillShouldShow ? 220 : 850
+                easing.type: Easing.InOutQuad
+            }
+        }
 
         Row {
             id: instantTipRow
@@ -435,6 +484,7 @@ FocusScope {
 
         MouseArea {
             anchors.fill: parent
+            enabled: bottomLeftPill.pillShouldShow
             cursorShape: Qt.PointingHandCursor
             onClicked: function(mouse) {
                 mouse.accepted = true
