@@ -25,6 +25,7 @@ from settings_store import (
     DEFAULT_SCREENSAVER,
     SCREENSAVER_AQUARIUM,
     SCREENSAVER_MAZE,
+    SCREENSAVER_RANDOM,
     SCREENSAVER_STATIC,
     normalize_screensaver_mode,
 )
@@ -335,8 +336,14 @@ class ControlPanelWindow(QWidget):
             if quick3d_available
             else "3D Maze (经典三维迷宫 · 当前环境不可用)"
         )
+        label_random = (
+            "随机选择屏保 (3D 水族馆 / 3D 迷宫)"
+            if quick3d_available
+            else "随机选择屏保 (当前环境不可用)"
+        )
         self.bg_mode_combo.addItem(label_aquarium, SCREENSAVER_AQUARIUM)
         self.bg_mode_combo.addItem(label_maze, SCREENSAVER_MAZE)
+        self.bg_mode_combo.addItem(label_random, SCREENSAVER_RANDOM)
         self.bg_mode_combo.addItem("静态水底背景 (低功耗模式)", SCREENSAVER_STATIC)
         normalized_mode = normalize_screensaver_mode(background_mode)
         idx = self.bg_mode_combo.findData(normalized_mode)
@@ -497,10 +504,18 @@ class ControlPanelWindow(QWidget):
             self.countdown_label.setText(time_text if show_countdown else "守护中")
 
         self.progress_bar.setVisible(locked or show_countdown or warning_active)
-        if resolved_background == SCREENSAVER_AQUARIUM:
-            bg_desc = "当前屏保: Marine Aquarium 3 (实时 3D 水族馆 + 焦散气泡柱)"
+        if resolved_background == SCREENSAVER_RANDOM:
+            bg_desc = "当前屏保: 随机选择屏保 (每次锁屏随机切换 3D 水族馆 / 3D 迷宫)"
+        elif resolved_background == SCREENSAVER_AQUARIUM:
+            if background_mode == SCREENSAVER_RANDOM:
+                bg_desc = "当前屏保: 随机选择屏保 · 本次: Marine Aquarium 3 (实时 3D 水族馆)"
+            else:
+                bg_desc = "当前屏保: Marine Aquarium 3 (实时 3D 水族馆 + 焦散气泡柱)"
         elif resolved_background == SCREENSAVER_MAZE:
-            bg_desc = "当前屏保: 3D Maze (经典三维迷宫 · 第一人称自动巡航)"
+            if background_mode == SCREENSAVER_RANDOM:
+                bg_desc = "当前屏保: 随机选择屏保 · 本次: 3D Maze (经典三维迷宫)"
+            else:
+                bg_desc = "当前屏保: 3D Maze (经典三维迷宫 · 第一人称自动巡航)"
         elif resolved_background == "video":
             bg_desc = "当前屏保: aquarium.mp4 实景视频 (3D 不可用回退)"
         else:

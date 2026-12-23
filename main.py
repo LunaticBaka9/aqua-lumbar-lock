@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import random
 import signal
 import sys
 import time
@@ -55,8 +56,10 @@ from control_panel import ControlPanelWindow
 from kde_lock_bridge import KdeScreenSaverBridge
 from settings_store import (
     DEFAULT_SCREENSAVER,
+    RANDOM_SCREENSAVER_POOL,
     SCREENSAVER_AQUARIUM,
     SCREENSAVER_MAZE,
+    SCREENSAVER_RANDOM,
     SCREENSAVER_STATIC,
     AppSettings,
     load_settings,
@@ -146,6 +149,7 @@ class PomodoroController(QObject):
         self._break_ready_to_unlock = False
         self._show_countdown = bool(show_countdown)
         self._background_mode = normalize_screensaver_mode(background_mode)
+        self._active_random_screensaver = SCREENSAVER_AQUARIUM
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._aquarium_world = aquarium_world
@@ -302,9 +306,18 @@ class PomodoroController(QObject):
     @Property(str, notify=videoStateChanged)
     def resolvedBackgroundMode(self) -> str:
         q3d_ready = self._quick3d_available and not self._quick3d_failed
-        if self._background_mode == SCREENSAVER_STATIC:
+        mode = self._background_mode
+        if mode == SCREENSAVER_RANDOM:
+            if not self._locked:
+                if q3d_ready:
+                    return SCREENSAVER_RANDOM
+                video_ready = self._use_video and not self._video_failed
+                return "video" if video_ready else SCREENSAVER_STATIC
+            mode = self._active_random_screensaver
+
+        if mode == SCREENSAVER_STATIC:
             return SCREENSAVER_STATIC
-        if self._background_mode == SCREENSAVER_MAZE:
+        if mode == SCREENSAVER_MAZE:
             return SCREENSAVER_MAZE if q3d_ready else SCREENSAVER_STATIC
         if q3d_ready:
             return SCREENSAVER_AQUARIUM
@@ -578,10 +591,15 @@ class PomodoroController(QObject):
 
     @Slot(str)
     def report3DError(self, error_string: str) -> None:
+        effective_mode = (
+            self._active_random_screensaver
+            if self._background_mode == SCREENSAVER_RANDOM
+            else self._background_mode
+        )
         fallback_desc = (
             "aquarium.mp4"
             if (
-                self._background_mode == SCREENSAVER_AQUARIUM
+                effective_mode == SCREENSAVER_AQUARIUM
                 and self._use_video
                 and not self._video_failed
             )
@@ -735,6 +753,12 @@ class PomodoroController(QObject):
 
         self._video_failed = False
         self._quick3d_failed = False
+        if self._background_mode == SCREENSAVER_RANDOM:
+            self._active_random_screensaver = random.choice(RANDOM_SCREENSAVER_POOL)
+            logger.info(
+                "Random screensaver selected for this lock: %s",
+                self._active_random_screensaver,
+            )
         self._refresh_video_source()
 
         if (
@@ -777,13 +801,18 @@ class PomodoroController(QObject):
 
         program = sys.executable
         args = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]
+        worker_screensaver = (
+            self._active_random_screensaver
+            if self._background_mode == SCREENSAVER_RANDOM
+            else self._background_mode
+        )
         args.extend(
             [
                 "--lock-worker",
                 "--break-seconds",
                 str(self.break_seconds),
                 "--screensaver",
-                self._background_mode,
+                worker_screensaver,
                 "--multi-monitor-aquarium"
                 if self._multi_monitor_aquarium
                 else "--no-multi-monitor-aquarium",
@@ -927,6 +956,7 @@ class PomodoroController(QObject):
 
         self.escapeClicksChanged.emit()
         self.stateChanged.emit()
+        self.videoStateChanged.emit()
         self._destroy_lock_windows()
         if self._screensaver_bridge is not None:
             self._screensaver_bridge.uninhibit()
@@ -1012,7 +1042,7 @@ def _parse_screensaver_cli_arg(value: str) -> str:
     parsed = parse_screensaver_mode(value)
     if parsed is None:
         raise argparse.ArgumentTypeError(
-            f"不支持的屏保模式: {value!r}（可选: aquarium / maze / static，兼容旧值 3d / video / none）"
+            f"不支持的屏保模式: {value!r}（可选: aquarium / maze / random / static，兼容旧值 3d / video / none）"
         )
     return parsed
 
@@ -1073,14 +1103,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--screensaver",
         type=_parse_screensaver_cli_arg,
         default=None,
-        metavar="{aquarium,maze,static}",
-        help="选择屏保: aquarium (Marine Aquarium 3) / maze (3D Maze) / static (静态水底背景)",
+        metavar="{aquarium,maze,random,static}",
+        help="选择屏保: aquarium (Marine Aquarium 3) / maze (3D Maze) / random (随机选择屏保) / static (静态水底背景)",
     )
     parser.add_argument(
         "--background-mode",
         type=_parse_screensaver_cli_arg,
         default=None,
-        metavar="{aquarium,maze,static,3d,video,none}",
+        metavar="{aquarium,maze,random,static,3d,video,none}",
         help="兼容旧版参数，等同于 --screensaver",
     )
     parser.add_argument(
