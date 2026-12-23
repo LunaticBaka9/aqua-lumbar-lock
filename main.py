@@ -819,7 +819,7 @@ class PomodoroController(QObject):
                 self._maze_world is not None
                 and self.resolvedBackgroundMode == SCREENSAVER_MAZE
             ):
-                self._maze_world.regenerate_maze(initial_fade=False)
+                self._maze_world.regenerate_maze(initial_fade=False, reset_level=True)
             elif (
                 self._pipes_world is not None
                 and self.resolvedBackgroundMode == SCREENSAVER_PIPES

@@ -2258,9 +2258,14 @@ class MazeWorldState(QObject):
             self._timer.stop()
 
     @Slot()
-    def regenerate_maze(self, *, initial_fade: bool = True) -> None:
+    def regenerate_maze(
+        self, *, initial_fade: bool = True, reset_level: bool = False
+    ) -> None:
         """Generate a new 15x15 maze floor, rotate to the next retro theme, and reset AI/roll."""
-        self._level += 1
+        if reset_level:
+            self._level = 1
+        else:
+            self._level += 1
         self._theme_index = (self._level - 1) % len(MAZE_THEMES)
         grid = generate_recursive_backtracker_maze(MAZE_ROWS, MAZE_COLS, self._rng)
         self._grid = grid
