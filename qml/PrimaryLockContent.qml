@@ -422,13 +422,21 @@ FocusScope {
         }
     }
 
-    // Retro LCD clock plaque overlay
+    // Retro LCD clock plaque overlay: hidden by default, shown on mouse movement, fades after 30s
     XpClockPlaque {
         id: videoClockPlaque
-        visible: true
+        opacity: keyGuard.tipShownByMouse ? 1.0 : 0.0
+        visible: opacity > 0.005
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 42
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: keyGuard.tipShownByMouse ? 220 : 850
+                easing.type: Easing.InOutQuad
+            }
+        }
     }
 
     // Bottom-left floating XP tips pill: hidden by default, shown on mouse movement, fades after 30s
