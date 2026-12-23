@@ -37,7 +37,7 @@ Item {
             effectiveScreenW,
             effectiveScreenH
         )
-        : ({ left: -4.0, right: 4.0, bottom: -2.25, top: 2.25, near: 10.0, far: 2600.0 })
+        : ({ left: -5.0, right: 5.0, bottom: -2.8, top: 2.8, near: 12.0, far: 3200.0 })
 
     readonly property real glitchStrength: world ? world.glitchIntensity : 0.0
 
@@ -107,8 +107,8 @@ Item {
         // Seamless single-screen or dual-screen off-axis orbiting FrustumCamera
         FrustumCamera {
             id: mainCamera
-            position: root.world ? root.world.cameraPosition : Qt.vector3d(0, 24, 390)
-            eulerRotation: root.world ? root.world.cameraRotation : Qt.vector3d(-3.5, 0, 0)
+            position: root.world ? root.world.cameraPosition : Qt.vector3d(0, 42, 610)
+            eulerRotation: root.world ? root.world.cameraRotation : Qt.vector3d(-4.0, 0, 0)
             clipNear: root.frustumBounds.near
             clipFar: root.frustumBounds.far
             left: root.frustumBounds.left
@@ -176,20 +176,54 @@ Item {
             }
         }
 
-        // Actively growing pipe front tip cylinder (smooth 30fps extension matching current pipe bucket)
+        // 3 concurrent actively growing pipe tips (smooth 30fps extension without full re-upload)
         Model {
-            id: activePipeHead
-            visible: root.world ? root.world.headVisible : false
-            position: root.world ? root.world.headPosition : Qt.vector3d(0, 0, 0)
-            eulerRotation: root.world ? root.world.headRotation : Qt.vector3d(0, 0, 0)
-            scale: Qt.vector3d(1.0, root.world ? root.world.headLength : 0.1, 1.0)
+            id: activePipeHead0
+            visible: root.world ? root.world.head0Visible : false
+            position: root.world ? root.world.head0Position : Qt.vector3d(0, 0, 0)
+            eulerRotation: root.world ? root.world.head0Rotation : Qt.vector3d(0, 0, 0)
+            scale: Qt.vector3d(1.0, root.world ? root.world.head0Length : 0.1, 1.0)
             geometry: headCylinderGeometry
             materials: PrincipledMaterial {
                 vertexColorsEnabled: false
-                baseColor: root.world ? root.world.headColor : "#12E0F0"
+                baseColor: root.world ? root.world.head0Color : "#12E0F0"
                 cullMode: Material.BackFaceCulling
-                roughness: root.world ? root.world.headRoughness : 0.17
-                metalness: root.world ? root.world.headMetalness : 0.08
+                roughness: root.world ? root.world.head0Roughness : 0.17
+                metalness: root.world ? root.world.head0Metalness : 0.08
+                specularAmount: 1.0
+            }
+        }
+
+        Model {
+            id: activePipeHead1
+            visible: root.world ? root.world.head1Visible : false
+            position: root.world ? root.world.head1Position : Qt.vector3d(0, 0, 0)
+            eulerRotation: root.world ? root.world.head1Rotation : Qt.vector3d(0, 0, 0)
+            scale: Qt.vector3d(1.0, root.world ? root.world.head1Length : 0.1, 1.0)
+            geometry: headCylinderGeometry
+            materials: PrincipledMaterial {
+                vertexColorsEnabled: false
+                baseColor: root.world ? root.world.head1Color : "#F22634"
+                cullMode: Material.BackFaceCulling
+                roughness: root.world ? root.world.head1Roughness : 0.17
+                metalness: root.world ? root.world.head1Metalness : 0.08
+                specularAmount: 1.0
+            }
+        }
+
+        Model {
+            id: activePipeHead2
+            visible: root.world ? root.world.head2Visible : false
+            position: root.world ? root.world.head2Position : Qt.vector3d(0, 0, 0)
+            eulerRotation: root.world ? root.world.head2Rotation : Qt.vector3d(0, 0, 0)
+            scale: Qt.vector3d(1.0, root.world ? root.world.head2Length : 0.1, 1.0)
+            geometry: headCylinderGeometry
+            materials: PrincipledMaterial {
+                vertexColorsEnabled: false
+                baseColor: root.world ? root.world.head2Color : "#18D856"
+                cullMode: Material.BackFaceCulling
+                roughness: root.world ? root.world.head2Roughness : 0.17
+                metalness: root.world ? root.world.head2Metalness : 0.08
                 specularAmount: 1.0
             }
         }

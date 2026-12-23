@@ -1,18 +1,16 @@
 """Procedural classic Windows 95/98/XP 3D Pipes screensaver backend for Qt Quick 3D.
 
-Architecture:
-- Wide dual-screen-friendly 3D integer grid (26x14x16) with strict occupancy tracking
-- 11 independent merged QQuick3DGeometry material buckets (9 classic vibrant Windows 95/XP
-  glossy colors + 1 Evil Neuro obsidian-gunmetal shaft bucket + 1 Evil emissive crimson joint
-  bucket) -> zero color cross-contamination and only ~11 GPU draw calls for 500+ segments
-- Per-pipe length budget (20-40 segments) + left/center/right balanced spawning so both monitors
-  rapidly fill with colorful intertwining pipes instead of 1 single pipe hogging the whole screen
-- Exact seamless geometry: cylinders span strictly P0 -> P1 (center = (P0+P1)/2, length = CELL_STEP),
-  elbow spheres sit strictly at P0/P1 with radius ~1.16 * PIPE_RADIUS, start & end caps seal every pipe
-- Low-poly procedural Utah Teapot (~2.5% corner chance or F10) inheriting pipe color
-- Evil Neuro easter eggs (~8% exclusive black-red pipe, unlit Nearest evil_sprite.png billboard,
-  2-part obsidian/emissive-crimson 3D Harpoon, retro glitch meme flash pool + 120ms subtle glitch)
-- Smooth elliptical orbiting camera + unified-scale dual-screen off-axis FrustumCamera projection
+High-density classic Windows XP configuration:
+- Dense wide 3D integer grid (38x20x22 = 16,720 cells, CELL_STEP=24) spanning dual-monitor views
+- Slender mechanical proportions: PIPE_RADIUS = 0.24 * CELL_STEP, JOINT_RADIUS = 0.31 * CELL_STEP
+- 3 concurrent active pipe cursors growing simultaneously (~45 segments/sec combined) across
+  balanced left/center/right horizontal zones, with 60-95 step per-pipe budgets and 1,200-segment cap
+- 11 independent merged QQuick3DGeometry material buckets (9 vibrant classic colors + Evil obsidian
+  shaft + Evil glowing crimson joints) with dirty-only per-bucket updates for jitter-free FPS
+- Scaled low-poly Utah Teapot (~2.5% corners / F10), unlit Nearest evil_sprite.png billboard,
+  2-part glowing crimson Harpoon, and Evil Neuro glitch meme flash + 120ms scanline micro-jitter
+- Pulled-back elliptical orbiting camera (~1.6x farther, classic ~46-48 deg FOV) + dual-screen
+  off-axis FrustumCamera projection
 """
 
 from __future__ import annotations
@@ -39,21 +37,23 @@ from easter_egg_assets import ensure_easter_egg_assets, get_easter_egg_path
 
 logger = logging.getLogger("aqua-lumbar-lock.pipes3d")
 
-# Wide 3D grid designed to fill dual-monitor panoramic desktops edge-to-edge
-GRID_X = 26
-GRID_Y = 14
-GRID_Z = 16
-CELL_STEP = 28.0
-PIPE_RADIUS = 5.4
-JOINT_RADIUS = 6.3  # ~1.167 * PIPE_RADIUS for seamless elbow bite
-MAX_SEGMENTS = 560
-MAX_OCCUPANCY_RATIO = 0.36
-MAX_CONSECUTIVE_DEAD_ENDS = 30
+# High-density wide 3D grid tailored for dual-screen panoramic Windows XP 3D Pipes feel
+GRID_X = 38
+GRID_Y = 20
+GRID_Z = 22
+CELL_STEP = 24.0
+PIPE_RADIUS = round(0.24 * CELL_STEP, 2)   # 5.76 — refined slender pipe shaft
+JOINT_RADIUS = round(0.31 * CELL_STEP, 2)  # 7.44 — crisp ~1.29x ball elbow
+NUM_ACTIVE_PIPES = 3
+MAX_SEGMENTS = 1200
+MAX_OCCUPANCY_RATIO = 0.55
+MAX_CONSECUTIVE_DEAD_ENDS = 60
 
-_STEP_DURATION = 0.052  # ~19.2 steps/sec (smooth classic WinXP 15-25 steps/sec feel)
-_HOLD_DURATION = 1.50
-_FADE_OUT_DURATION = 0.85
-_FADE_IN_DURATION = 0.65
+# 3 concurrent pipes * (1 / 0.066s) ~= 45.5 segments/sec (35-50 steps/sec sweet spot)
+_STEP_DURATION = 0.066
+_HOLD_DURATION = 1.80
+_FADE_OUT_DURATION = 0.90
+_FADE_IN_DURATION = 0.70
 
 _STATE_FADE_IN = 0
 _STATE_GROW = 1
@@ -75,7 +75,6 @@ _ORTHO_DIRS: tuple[tuple[int, int, int], ...] = (
 
 # 11 Material Buckets: 9 high-saturation classic Win95/XP pipe colors + 2 Evil Neuro buckets
 PIPE_BUCKETS: tuple[dict, ...] = (
-    # 0..8: Classic vibrant Windows 3D Pipes glossy plastic / painted-metal palette
     {
         "id": "bright_red",
         "color": "#F22634",
@@ -148,7 +147,7 @@ PIPE_BUCKETS: tuple[dict, ...] = (
         "specular": 1.0,
         "emissive": (0.04, 0.03, 0.01),
     },
-    # 9: Evil Neuro obsidian-gunmetal glossy shaft (bright white specular streak, never invisible black)
+    # 9: Evil Neuro obsidian-gunmetal glossy shaft
     {
         "id": "evil_obsidian",
         "color": "#2E2A38",
@@ -245,9 +244,9 @@ def _append_cylinder_mesh(
     p1: tuple[float, float, float],
     radius: float,
     *,
-    sides: int = 14,
+    sides: int = 10,
 ) -> int:
-    """Append an exact outward-wound cylinder from p0 to p1."""
+    """Append an exact outward-wound cylinder from p0 to p1 (10 sides for lean high-density perf)."""
     dx, dy, dz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
     ax, ay, az = _normalize(dx, dy, dz)
     ref = (0.0, 1.0, 0.0) if abs(ay) < 0.9 else (1.0, 0.0, 0.0)
@@ -300,8 +299,8 @@ def _append_sphere_mesh(
     center: tuple[float, float, float],
     radius: float,
     *,
-    stacks: int = 9,
-    slices: int = 14,
+    stacks: int = 7,
+    slices: int = 10,
 ) -> int:
     """Append an outward-wound smooth UV sphere elbow/cap at center."""
     cx, cy, cz = center
@@ -415,7 +414,7 @@ def _append_tube_sweep(
 
 
 # =============================================================================
-# Custom QQuick3DGeometry Classes (All 100% Outward-Wound, Standard 32-Byte Stride)
+# Custom QQuick3DGeometry Classes (100% Outward-Wound, Scaled for Pulled-Back Camera)
 # =============================================================================
 
 
@@ -427,7 +426,7 @@ class PipesHeadCylinderGeometry(QQuick3DGeometry):
         vbuf = bytearray()
         ibuf = bytearray()
         _append_cylinder_mesh(
-            vbuf, ibuf, 0, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), PIPE_RADIUS, sides=14
+            vbuf, ibuf, 0, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), PIPE_RADIUS, sides=10
         )
         self.clear()
         self.setVertexData(QByteArray(bytes(vbuf)))
@@ -441,30 +440,33 @@ class PipesHeadCylinderGeometry(QQuick3DGeometry):
 
 
 class PipesTeapotGeometry(QQuick3DGeometry):
-    """Procedural low-poly Utah Teapot (lathed body + lid knob + curved spout + handle)."""
+    """Procedural low-poly Utah Teapot (~2.2x elbow diameter so it stands out at far distance)."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         vbuf = bytearray()
         ibuf = bytearray()
         vc = 0
+        sc = 1.32  # Calibrated ~2.2x elbow diameter for the pulled-back panoramic camera
 
-        # Classic Newell Utah Teapot lathe profile: (radius, y) bottom -> finial knob
-        profile: tuple[tuple[float, float], ...] = (
-            (0.2, -10.2),
-            (7.4, -9.8),
-            (9.6, -8.4),
-            (12.4, -5.0),
-            (13.8, -1.0),
-            (13.2, 3.0),
-            (10.8, 6.4),
-            (9.6, 8.4),
-            (9.2, 9.4),
-            (7.8, 10.6),
-            (5.8, 11.6),
-            (2.4, 12.2),
-            (3.4, 13.5),
-            (0.2, 14.4),
+        profile: tuple[tuple[float, float], ...] = tuple(
+            (r * sc, y * sc)
+            for (r, y) in (
+                (0.2, -10.2),
+                (7.4, -9.8),
+                (9.6, -8.4),
+                (12.4, -5.0),
+                (13.8, -1.0),
+                (13.2, 3.0),
+                (10.8, 6.4),
+                (9.6, 8.4),
+                (9.2, 9.4),
+                (7.8, 10.6),
+                (5.8, 11.6),
+                (2.4, 12.2),
+                (3.4, 13.5),
+                (0.2, 14.4),
+            )
         )
         slices = 16
         ring = slices + 1
@@ -510,121 +512,140 @@ class PipesTeapotGeometry(QQuick3DGeometry):
                 b = a + 1
                 c = a + ring
                 d = c + 1
-                # Outward CCW for theta increasing around +Y: (a, c, d), (a, d, b)
                 idx_list.extend((a, c, d, a, d, b))
         ibuf.extend(struct.pack(f"<{len(idx_list)}I", *idx_list))
         vc += n_rings * ring
 
         spout_samples = [
-            ((10.8, -3.2, 0.0), 3.4),
-            ((14.4, -2.0, 0.0), 2.8),
-            ((17.0, 0.4, 0.0), 2.3),
-            ((18.6, 3.6, 0.0), 1.9),
-            ((20.4, 6.6, 0.0), 1.7),
-            ((22.6, 8.6, 0.0), 1.5),
-            ((23.8, 9.2, 0.0), 1.3),
+            ((x * sc, y * sc, 0.0), r * sc)
+            for (x, y, r) in (
+                (10.8, -3.2, 3.4),
+                (14.4, -2.0, 2.8),
+                (17.0, 0.4, 2.3),
+                (18.6, 3.6, 1.9),
+                (20.4, 6.6, 1.7),
+                (22.6, 8.6, 1.5),
+                (23.8, 9.2, 1.3),
+            )
         ]
         vc = _append_tube_sweep(vbuf, ibuf, vc, spout_samples, sides=8)
 
         handle_samples = [
-            ((-10.2, 6.6, 0.0), 1.8),
-            ((-14.6, 7.6, 0.0), 1.7),
-            ((-18.6, 6.4, 0.0), 1.6),
-            ((-20.8, 3.4, 0.0), 1.6),
-            ((-20.4, -0.4, 0.0), 1.6),
-            ((-18.2, -3.6, 0.0), 1.7),
-            ((-14.6, -5.2, 0.0), 1.8),
-            ((-10.8, -4.8, 0.0), 1.9),
+            ((x * sc, y * sc, 0.0), r * sc)
+            for (x, y, r) in (
+                (-10.2, 6.6, 1.8),
+                (-14.6, 7.6, 1.7),
+                (-18.6, 6.4, 1.6),
+                (-20.8, 3.4, 1.6),
+                (-20.4, -0.4, 1.6),
+                (-18.2, -3.6, 1.7),
+                (-14.6, -5.2, 1.8),
+                (-10.8, -4.8, 1.9),
+            )
         ]
         vc = _append_tube_sweep(vbuf, ibuf, vc, handle_samples, sides=8)
 
         self.clear()
         self.setVertexData(QByteArray(bytes(vbuf)))
         self.setIndexData(QByteArray(bytes(ibuf)))
-        self.setBounds(QVector3D(-24.0, -11.0, -15.0), QVector3D(25.0, 16.0, 15.0))
+        self.setBounds(
+            QVector3D(-25.0 * sc, -12.0 * sc, -16.0 * sc),
+            QVector3D(26.0 * sc, 16.0 * sc, 16.0 * sc),
+        )
         _configure_std_attributes(self)
         self.update()
 
 
 class PipesHarpoonShaftGeometry(QQuick3DGeometry):
-    """Chunky obsidian-steel shaft for the Evil Neuro Harpoon corner easter egg."""
+    """Bold obsidian-steel Harpoon shaft calibrated for pulled-back camera readability."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         vbuf = bytearray()
         ibuf = bytearray()
         vc = 0
+        sc = 1.38
         vc = _append_cylinder_mesh(
-            vbuf, ibuf, vc, (0.0, -32.0, 0.0), (0.0, 18.0, 0.0), 2.1, sides=12
+            vbuf,
+            ibuf,
+            vc,
+            (0.0, -32.0 * sc, 0.0),
+            (0.0, 18.0 * sc, 0.0),
+            2.1 * sc,
+            sides=10,
         )
         vc = _append_sphere_mesh(
-            vbuf, ibuf, vc, (0.0, -32.0, 0.0), 2.6, stacks=6, slices=10
+            vbuf,
+            ibuf,
+            vc,
+            (0.0, -32.0 * sc, 0.0),
+            2.7 * sc,
+            stacks=6,
+            slices=10,
         )
         self.clear()
         self.setVertexData(QByteArray(bytes(vbuf)))
         self.setIndexData(QByteArray(bytes(ibuf)))
-        self.setBounds(QVector3D(-4.0, -35.0, -4.0), QVector3D(4.0, 20.0, 4.0))
+        self.setBounds(
+            QVector3D(-5.0 * sc, -36.0 * sc, -5.0 * sc),
+            QVector3D(5.0 * sc, 20.0 * sc, 5.0 * sc),
+        )
         _configure_std_attributes(self)
         self.update()
 
 
 class PipesHarpoonBladeGeometry(QQuick3DGeometry):
-    """Bold glowing crimson barbed spearhead + collar + tail fins for the Evil Harpoon."""
+    """Bold glowing crimson barbed spearhead + collar + tail fins calibrated for far view."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         vbuf = bytearray()
         ibuf = bytearray()
         vc = 0
-        # Crimson decorative collar hub
+        sc = 1.38
         vc = _append_sphere_mesh(
-            vbuf, ibuf, vc, (0.0, 14.5, 0.0), 4.0, stacks=7, slices=12
+            vbuf, ibuf, vc, (0.0, 14.5 * sc, 0.0), 4.2 * sc, stacks=6, slices=10
         )
-        # Bold tapered spearhead tip
         spear = [
-            ((0.0, 15.0, 0.0), 4.4),
-            ((0.0, 22.0, 0.0), 5.2),
-            ((0.0, 29.5, 0.0), 2.6),
-            ((0.0, 36.5, 0.0), 0.25),
+            ((0.0, y * sc, 0.0), r * sc)
+            for (y, r) in ((15.0, 4.5), (22.0, 5.4), (29.5, 2.7), (36.5, 0.25))
         ]
         vc = _append_tube_sweep(vbuf, ibuf, vc, spear, sides=8)
-        # Twin swept-back barbed blades + crimson tail stabilizer fins
         for side in (-1.0, 1.0):
             barb = [
-                ((side * 3.0, 23.0, 0.0), 2.2),
-                ((side * 8.2, 17.5, 0.0), 1.65),
-                ((side * 12.2, 11.2, 0.0), 0.35),
+                ((side * x * sc, y * sc, 0.0), r * sc)
+                for (x, y, r) in ((3.0, 23.0, 2.2), (8.4, 17.5, 1.7), (12.6, 11.0, 0.35))
             ]
             vc = _append_tube_sweep(vbuf, ibuf, vc, barb, sides=6)
             tail = [
-                ((side * 1.6, -22.5, 0.0), 1.3),
-                ((side * 6.0, -28.0, 0.0), 1.0),
-                ((side * 8.0, -32.2, 0.0), 0.25),
+                ((side * x * sc, y * sc, 0.0), r * sc)
+                for (x, y, r) in ((1.6, -22.5, 1.3), (6.2, -28.0, 1.0), (8.2, -32.2, 0.25))
             ]
             vc = _append_tube_sweep(vbuf, ibuf, vc, tail, sides=6)
 
         self.clear()
         self.setVertexData(QByteArray(bytes(vbuf)))
         self.setIndexData(QByteArray(bytes(ibuf)))
-        self.setBounds(QVector3D(-14.0, -34.0, -6.0), QVector3D(14.0, 38.0, 6.0))
+        self.setBounds(
+            QVector3D(-15.0 * sc, -35.0 * sc, -6.0 * sc),
+            QVector3D(15.0 * sc, 39.0 * sc, 6.0 * sc),
+        )
         _configure_std_attributes(self)
         self.update()
 
 
 class PipesSpriteQuadGeometry(QQuick3DGeometry):
-    """Crisp upright double-sided billboard quad (46x46) for unlit evil_sprite.png."""
+    """Crisp upright double-sided billboard quad (68x68) for unlit evil_sprite.png."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        hw, hh = 23.0, 23.0
+        hw, hh = 34.0, 34.0
         vbuf = bytearray(8 * _STD_STRIDE)
         pts = (
-            # Front (+Z)
             (-hw, -hh, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
             (hw, -hh, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
             (hw, hh, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
             (-hw, hh, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0),
-            # Back (-Z)
             (hw, -hh, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0),
             (-hw, -hh, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0),
             (-hw, hh, 0.0, 0.0, 0.0, -1.0, 1.0, 1.0),
@@ -643,12 +664,12 @@ class PipesSpriteQuadGeometry(QQuick3DGeometry):
 
 
 # =============================================================================
-# Shared Authoritative 3D Pipes World State
+# Shared Authoritative 3D Pipes World State (3 Concurrent Pipes)
 # =============================================================================
 
 
 class PipesWorldState(QObject):
-    """Shared 3D Pipes simulation with per-color buckets, wide grid, Utah Teapots & Evil eggs."""
+    """Shared 3D Pipes simulation with 3 concurrent pipes, 11 color buckets & Evil eggs."""
 
     frameUpdated = Signal()
     bucketsUpdated = Signal()
@@ -670,17 +691,18 @@ class PipesWorldState(QObject):
         self._cy_virt = 540.0
         self._ref_h = 1080.0
 
-        # Ensure & resolve Evil Neuro sprite asset path
         ensure_easter_egg_assets(force_download=False)
         sprite_path = get_easter_egg_path("evil_sprite.png")
-        self._evil_sprite_path = str(sprite_path.resolve()) if sprite_path.is_file() else ""
+        self._evil_sprite_path = (
+            str(sprite_path.resolve()) if sprite_path.is_file() else ""
+        )
         self._evil_sprite_url = (
             QUrl.fromLocalFile(self._evil_sprite_path).toString()
             if self._evil_sprite_path
             else ""
         )
 
-        # 11 independent geometry buckets (zero color bleed across pipes!)
+        # 11 independent geometry buckets (zero color cross-contamination!)
         self._bucket_vbufs: list[bytearray] = [bytearray() for _ in PIPE_BUCKETS]
         self._bucket_ibufs: list[bytearray] = [bytearray() for _ in PIPE_BUCKETS]
         self._bucket_vcounts: list[int] = [0 for _ in PIPE_BUCKETS]
@@ -690,33 +712,21 @@ class PipesWorldState(QObject):
         self._occupied: set[tuple[int, int, int]] = set()
         self._segment_count = 0
         self._pipe_count = 0
-        self._pipe_segments = 0
-        self._pipe_budget = 28
         self._dead_ends = 0
         self._spawn_zone_idx = 0
-
-        # Active pipe state
-        self._cur_cell: tuple[int, int, int] = (GRID_X // 2, GRID_Y // 2, GRID_Z // 2)
-        self._next_cell: tuple[int, int, int] = (GRID_X // 2 + 1, GRID_Y // 2, GRID_Z // 2)
-        self._cur_dir: tuple[int, int, int] = (1, 0, 0)
-        self._step_progress = 0.0
-        self._shaft_bucket = 0
-        self._joint_bucket = 0
-        self._is_evil_pipe = False
         self._last_classic_bucket = -1
 
-        # Smoothly growing front cylinder tip
-        self._head_visible = False
-        self._head_pos = QVector3D(0.0, 0.0, 0.0)
-        self._head_rot = QVector3D(0.0, 0.0, 0.0)
-        self._head_len = 0.2
+        # 3 concurrent active pipe cursors for lively high-density growth (~45 steps/sec)
+        self._cursors: list[dict] = [
+            self._make_empty_cursor(i) for i in range(NUM_ACTIVE_PIPES)
+        ]
 
         # Rare corner props: Utah Teapots, Black-Red Harpoons, Evil Sprite Billboards
         self._teapots: list[dict] = []
         self._harpoons: list[dict] = []
         self._sprites: list[dict] = []
 
-        # Evil Neuro glitch meme flash + subtle 120ms scanline/jitter
+        # Evil Neuro glitch meme flash + 120ms subtle scanline/jitter
         self._flash_timer = 0.0
         self._flash_duration = 1.0
         self._flash_opacity = 0.0
@@ -725,14 +735,14 @@ class PipesWorldState(QObject):
         self._glitch_timer = 0.0
         self._glitch_intensity = 0.0
 
-        # Camera & fade loop state
+        # Pulled-back elliptical orbiting camera & cycle fade state
         self._state = _STATE_GROW
         self._state_elapsed = 0.0
         self._fade_opacity = 0.0
-        self._camera_pos = QVector3D(0.0, 24.0, 390.0)
-        self._camera_rot = QVector3D(-3.5, 0.0, 0.0)
+        self._camera_pos = QVector3D(0.0, 42.0, 610.0)
+        self._camera_rot = QVector3D(-4.0, 0.0, 0.0)
         self._camera_yaw = 0.0
-        self._camera_pitch = -3.5
+        self._camera_pitch = -4.0
 
         self._timer = QTimer(self)
         self._timer.setInterval(33)
@@ -740,23 +750,38 @@ class PipesWorldState(QObject):
 
         self.reset_sculpture(initial_fade=False)
 
+    @staticmethod
+    def _make_empty_cursor(slot: int) -> dict:
+        return {
+            "slot": slot,
+            "active": False,
+            "cur_cell": (GRID_X // 2, GRID_Y // 2, GRID_Z // 2),
+            "next_cell": (GRID_X // 2 + 1, GRID_Y // 2, GRID_Z // 2),
+            "cur_dir": (1, 0, 0),
+            "progress": 0.0,
+            "shaft_bucket": slot % _CLASSIC_BUCKET_COUNT,
+            "joint_bucket": slot % _CLASSIC_BUCKET_COUNT,
+            "is_evil": False,
+            "pipe_segments": 0,
+            "pipe_budget": 72,
+            "head_pos": QVector3D(0.0, 0.0, 0.0),
+            "head_rot": QVector3D(0.0, 0.0, 0.0),
+            "head_len": 0.2,
+        }
+
     def get_bucket_payload(
         self, bucket_index: int
     ) -> tuple[QByteArray, QByteArray, QVector3D, QVector3D]:
         idx = max(0, min(len(PIPE_BUCKETS) - 1, int(bucket_index)))
-        half_x = GRID_X * CELL_STEP * 0.5 + 36.0
-        half_y = GRID_Y * CELL_STEP * 0.5 + 36.0
-        half_z = GRID_Z * CELL_STEP * 0.5 + 36.0
+        half_x = GRID_X * CELL_STEP * 0.5 + 48.0
+        half_y = GRID_Y * CELL_STEP * 0.5 + 48.0
+        half_z = GRID_Z * CELL_STEP * 0.5 + 48.0
         return (
             QByteArray(bytes(self._bucket_vbufs[idx])),
             QByteArray(bytes(self._bucket_ibufs[idx])),
             QVector3D(-half_x, -half_y, -half_z),
             QVector3D(half_x, half_y, half_z),
         )
-
-    def get_bucket_revision(self, bucket_index: int) -> int:
-        idx = max(0, min(len(PIPE_BUCKETS) - 1, int(bucket_index)))
-        return self._bucket_revs[idx]
 
     def _bump_bucket(self, idx: int) -> None:
         self._bucket_revs[idx] += 1
@@ -822,7 +847,7 @@ class PipesWorldState(QObject):
 
     @Slot()
     def reset_sculpture(self, *, initial_fade: bool = True) -> None:
-        """Clear all buckets, occupancy grid, and props, then start fresh colorful pipes."""
+        """Clear all buckets and props, and launch 3 distinct colorful pipes across left/mid/right."""
         for i in range(len(PIPE_BUCKETS)):
             self._bucket_vbufs[i].clear()
             self._bucket_ibufs[i].clear()
@@ -833,17 +858,12 @@ class PipesWorldState(QObject):
         self._occupied.clear()
         self._segment_count = 0
         self._pipe_count = 0
-        self._pipe_segments = 0
         self._dead_ends = 0
         self._spawn_zone_idx = 0
         self._teapots = []
         self._harpoons = []
         self._sprites = []
-        self._step_progress = 0.0
-        self._head_visible = False
-
-        # First pipe is always a vibrant classic color so the initial frame never looks monochrome
-        self._start_new_pipe(force_classic=True)
+        self._cursors = [self._make_empty_cursor(i) for i in range(NUM_ACTIVE_PIPES)]
 
         if initial_fade:
             self._state = _STATE_FADE_IN
@@ -853,6 +873,12 @@ class PipesWorldState(QObject):
             self._state = _STATE_GROW
             self._state_elapsed = 0.0
             self._fade_opacity = 0.0
+
+        # Launch 3 distinct classic-colored pipes concurrently (staggered phase for smooth motion)
+        for idx, cur in enumerate(self._cursors):
+            self._start_pipe_on_cursor(cur, force_classic=True)
+            cur["progress"] = (idx / float(NUM_ACTIVE_PIPES)) * 0.6
+            self._update_cursor_head(cur)
 
         self._update_camera()
         self.bucketsUpdated.emit()
@@ -885,26 +911,40 @@ class PipesWorldState(QObject):
             self._glitch_timer = 0.12
             self._glitch_intensity = 1.0
 
-    def _pick_pipe_palette(
-        self, *, force_evil: bool = False, force_classic: bool = False
+    def _pick_cursor_palette(
+        self, cur: dict, *, force_evil: bool = False, force_classic: bool = False
     ) -> None:
-        use_evil = force_evil or (not force_classic and self._rng.random() < 0.08)
+        # Ensure at most 1 Evil pipe grows simultaneously so ~92% of the lattice stays colorful
+        other_evil = any(c["active"] and c["is_evil"] and c is not cur for c in self._cursors)
+        use_evil = force_evil or (
+            not force_classic and not other_evil and self._rng.random() < 0.08
+        )
         if use_evil:
-            self._is_evil_pipe = True
-            self._shaft_bucket = _EVIL_SHAFT_BUCKET
-            self._joint_bucket = _EVIL_JOINT_BUCKET
-            self._pipe_budget = self._rng.randint(14, 24)
+            cur["is_evil"] = True
+            cur["shaft_bucket"] = _EVIL_SHAFT_BUCKET
+            cur["joint_bucket"] = _EVIL_JOINT_BUCKET
+            cur["pipe_budget"] = self._rng.randint(36, 56)
             if not force_evil and self._rng.random() < 0.65:
                 self._trigger_evil_flash(duration=self._rng.uniform(0.85, 1.15))
         else:
-            self._is_evil_pipe = False
-            idx = self._rng.randrange(_CLASSIC_BUCKET_COUNT)
-            if idx == self._last_classic_bucket:
-                idx = (idx + 1) % _CLASSIC_BUCKET_COUNT
+            cur["is_evil"] = False
+            active_buckets = {
+                c["shaft_bucket"] for c in self._cursors if c["active"] and c is not cur
+            }
+            choices = [
+                b
+                for b in range(_CLASSIC_BUCKET_COUNT)
+                if b != self._last_classic_bucket and b not in active_buckets
+            ]
+            if not choices:
+                choices = [
+                    b for b in range(_CLASSIC_BUCKET_COUNT) if b != self._last_classic_bucket
+                ]
+            idx = self._rng.choice(choices)
             self._last_classic_bucket = idx
-            self._shaft_bucket = idx
-            self._joint_bucket = idx
-            self._pipe_budget = self._rng.randint(20, 38)
+            cur["shaft_bucket"] = idx
+            cur["joint_bucket"] = idx
+            cur["pipe_budget"] = self._rng.randint(60, 96)
 
     def _append_sphere_to_bucket(
         self, bucket_idx: int, pt: tuple[float, float, float], radius: float
@@ -934,26 +974,25 @@ class PipesWorldState(QObject):
         )
         self._bump_bucket(bucket_idx)
 
-    def _seal_active_pipe_cleanly(self) -> None:
-        """Cleanly cap the currently active pipe at _cur_cell and release unbaked _next_cell."""
-        if not self._head_visible:
+    def _seal_cursor_cleanly(self, cur: dict) -> None:
+        """Seal an active cursor at cur_cell and release any unbaked next_cell."""
+        if not cur["active"]:
             return
-        # If the active segment hadn't completed yet, free its reserved _next_cell so nothing is orphaned
-        if self._next_cell in self._occupied and self._next_cell != self._cur_cell:
-            self._occupied.discard(self._next_cell)
-        p0 = _grid_to_world(*self._cur_cell)
-        self._append_sphere_to_bucket(self._joint_bucket, p0, JOINT_RADIUS)
-        self._head_visible = False
+        if cur["next_cell"] in self._occupied and cur["next_cell"] != cur["cur_cell"]:
+            self._occupied.discard(cur["next_cell"])
+        p0 = _grid_to_world(*cur["cur_cell"])
+        self._append_sphere_to_bucket(cur["joint_bucket"], p0, JOINT_RADIUS)
+        cur["active"] = False
 
-    def _start_new_pipe(
+    def _start_pipe_on_cursor(
         self,
+        cur: dict,
         *,
         force_evil: bool = False,
         force_classic: bool = False,
         preferred_cell: tuple[int, int, int] | None = None,
     ) -> bool:
-        """Spawn a new continuous pipe with a sealed starting endcap in an unoccupied cell."""
-        # Cycle across left / center / right horizontal thirds so both monitors fill symmetrically!
+        """Spawn a new continuous pipe with a sealed starting endcap on the given cursor."""
         zone = self._spawn_zone_idx % 3
         self._spawn_zone_idx += 1
         x_ranges = (
@@ -966,18 +1005,18 @@ class PipesWorldState(QObject):
         candidates: list[tuple[int, int, int]] = []
         if preferred_cell is not None:
             px, py, pz = preferred_cell
-            for r in range(5):
+            for r in range(6):
                 for dx in range(-r, r + 1):
-                    for dy in range(-min(r, 2), min(r, 2) + 1):
+                    for dy in range(-min(r, 3), min(r, 3) + 1):
                         for dz in range(-r, r + 1):
                             c = (px + dx, py + dy, pz + dz)
                             if self._in_bounds(*c):
                                 candidates.append(c)
 
-        for attempt in range(100):
+        for attempt in range(110):
             if attempt < len(candidates):
                 gx, gy, gz = candidates[attempt]
-            elif attempt < len(candidates) + 35:
+            elif attempt < len(candidates) + 40:
                 gx = self._rng.randint(zx0, zx1)
                 gy = self._rng.randint(1, GRID_Y - 2)
                 gz = self._rng.randint(1, GRID_Z - 2)
@@ -992,27 +1031,32 @@ class PipesWorldState(QObject):
             if not nbrs:
                 continue
 
-            self._pick_pipe_palette(force_evil=force_evil, force_classic=force_classic)
+            self._pick_cursor_palette(
+                cur, force_evil=force_evil, force_classic=force_classic
+            )
             self._occupied.add((gx, gy, gz))
             d, nxt = self._rng.choice(nbrs)
             self._occupied.add(nxt)
-            self._cur_cell = (gx, gy, gz)
-            self._next_cell = nxt
-            self._cur_dir = d
-            self._step_progress = 0.0
-            self._pipe_segments = 0
+            cur["active"] = True
+            cur["cur_cell"] = (gx, gy, gz)
+            cur["next_cell"] = nxt
+            cur["cur_dir"] = d
+            cur["progress"] = 0.0
+            cur["pipe_segments"] = 0
             self._pipe_count += 1
 
-            # Mandatory starting endcap sphere sealed at P0
+            # Mandatory starting endcap sphere at P0
             self._append_sphere_to_bucket(
-                self._joint_bucket, _grid_to_world(gx, gy, gz), JOINT_RADIUS
+                cur["joint_bucket"], _grid_to_world(gx, gy, gz), JOINT_RADIUS
             )
-            self._update_head_transform()
+            self._update_cursor_head(cur)
             return True
+
+        cur["active"] = False
         return False
 
-    def _dir_to_euler(self, d: tuple[int, int, int]) -> QVector3D:
-        """Exact Euler rotation mapping +Y unit cylinder onto orthogonal direction d."""
+    @staticmethod
+    def _dir_to_euler(d: tuple[int, int, int]) -> QVector3D:
         dx, dy, dz = d
         if dy > 0:
             return QVector3D(0.0, 0.0, 0.0)
@@ -1026,22 +1070,20 @@ class PipesWorldState(QObject):
             return QVector3D(90.0, 0.0, 0.0)
         return QVector3D(-90.0, 0.0, 0.0)
 
-    def _update_head_transform(self) -> None:
-        if self._state != _STATE_GROW:
-            self._head_visible = False
+    def _update_cursor_head(self, cur: dict) -> None:
+        if self._state != _STATE_GROW or not cur["active"]:
+            cur["head_len"] = 0.0
             return
-        p0 = _grid_to_world(*self._cur_cell)
-        self._head_pos = QVector3D(*p0)
-        self._head_rot = self._dir_to_euler(self._cur_dir)
-        self._head_len = max(0.2, self._step_progress * CELL_STEP)
-        self._head_visible = True
+        p0 = _grid_to_world(*cur["cur_cell"])
+        cur["head_pos"] = QVector3D(*p0)
+        cur["head_rot"] = self._dir_to_euler(cur["cur_dir"])
+        cur["head_len"] = max(0.2, cur["progress"] * CELL_STEP)
 
     def _spawn_teapot_at(
-        self, world_pt: tuple[float, float, float], *, color_hex: str | None = None
+        self, world_pt: tuple[float, float, float], *, color_hex: str
     ) -> None:
-        if len(self._teapots) >= 14:
+        if len(self._teapots) >= 18:
             return
-        col = color_hex if color_hex is not None else PIPE_BUCKETS[self._joint_bucket]["color"]
         self._teapots = [
             *self._teapots,
             {
@@ -1049,7 +1091,7 @@ class PipesWorldState(QObject):
                 "y": world_pt[1],
                 "z": world_pt[2],
                 "ry": self._rng.uniform(0.0, 360.0),
-                "color": col,
+                "color": color_hex,
             },
         ]
         self.propsChanged.emit()
@@ -1077,88 +1119,93 @@ class PipesWorldState(QObject):
             *self._sprites,
             {
                 "x": world_pt[0],
-                "y": world_pt[1] + 18.0,
+                "y": world_pt[1] + 24.0,
                 "z": world_pt[2],
                 "phase": self._rng.uniform(0.0, math.tau),
             },
         ]
         self.propsChanged.emit()
 
-    def _complete_current_segment(self) -> None:
-        """Bake exact cylinder P0->P1, place seamless joint/cap, and choose next step."""
-        p0 = _grid_to_world(*self._cur_cell)
-        p1 = _grid_to_world(*self._next_cell)
-        self._append_cylinder_to_bucket(self._shaft_bucket, p0, p1)
+    def _complete_cursor_segment(self, cur: dict) -> bool:
+        """Bake exact cylinder P0->P1 on cursor; return True if sculpture reached hold state."""
+        p0 = _grid_to_world(*cur["cur_cell"])
+        p1 = _grid_to_world(*cur["next_cell"])
+        self._append_cylinder_to_bucket(cur["shaft_bucket"], p0, p1)
         self._segment_count += 1
-        self._pipe_segments += 1
-        self._cur_cell = self._next_cell
+        cur["pipe_segments"] += 1
+        cur["cur_cell"] = cur["next_cell"]
 
         total_cells = GRID_X * GRID_Y * GRID_Z
         occupancy = len(self._occupied) / float(total_cells)
         if self._segment_count >= MAX_SEGMENTS or occupancy >= MAX_OCCUPANCY_RATIO:
-            self._append_sphere_to_bucket(self._joint_bucket, p1, JOINT_RADIUS)
-            self.bucketsUpdated.emit()
+            self._append_sphere_to_bucket(cur["joint_bucket"], p1, JOINT_RADIUS)
+            cur["active"] = False
+            for other in self._cursors:
+                if other is not cur and other["active"]:
+                    self._seal_cursor_cleanly(other)
             self._state = _STATE_HOLD
             self._state_elapsed = 0.0
-            self._head_visible = False
-            return
+            return True
 
-        nbrs = self._free_neighbors(self._cur_cell)
-        hit_budget = self._pipe_segments >= self._pipe_budget
+        nbrs = self._free_neighbors(cur["cur_cell"])
+        hit_budget = cur["pipe_segments"] >= cur["pipe_budget"]
         if not nbrs or hit_budget:
-            # Seal pipe cleanly with endcap sphere and start a fresh colorful pipe!
-            self._append_sphere_to_bucket(self._joint_bucket, p1, JOINT_RADIUS)
+            self._append_sphere_to_bucket(cur["joint_bucket"], p1, JOINT_RADIUS)
             if not nbrs:
                 self._dead_ends += 1
-            if self._dead_ends >= MAX_CONSECUTIVE_DEAD_ENDS or not self._start_new_pipe():
-                self._state = _STATE_HOLD
-                self._state_elapsed = 0.0
-                self._head_visible = False
-            self.bucketsUpdated.emit()
-            return
+            if (
+                self._dead_ends >= MAX_CONSECUTIVE_DEAD_ENDS
+                or not self._start_pipe_on_cursor(cur)
+            ):
+                cur["active"] = False
+                if not any(c["active"] for c in self._cursors):
+                    self._state = _STATE_HOLD
+                    self._state_elapsed = 0.0
+                    return True
+            return False
 
-        straight = [item for item in nbrs if item[0] == self._cur_dir]
-        turns = [item for item in nbrs if item[0] != self._cur_dir]
+        straight = [item for item in nbrs if item[0] == cur["cur_dir"]]
+        turns = [item for item in nbrs if item[0] != cur["cur_dir"]]
 
-        if straight and (not turns or self._rng.random() < 0.60):
+        if straight and (not turns or self._rng.random() < 0.62):
             next_dir, next_cell = straight[0]
         else:
             next_dir, next_cell = self._rng.choice(turns if turns else straight)
 
-        if next_dir != self._cur_dir:
-            # Corner at P1! Roll for Utah Teapot (~2.5%), Evil pendant, or seamless elbow sphere
+        if next_dir != cur["cur_dir"]:
             roll = self._rng.random()
             if roll < 0.025:
-                # Compact inner seal sphere ensures zero gap between incoming/outgoing pipe ends and teapot
-                self._append_sphere_to_bucket(self._joint_bucket, p1, PIPE_RADIUS * 0.96)
-                self._spawn_teapot_at(p1)
-            elif self._is_evil_pipe and roll < 0.34:
+                self._append_sphere_to_bucket(cur["joint_bucket"], p1, PIPE_RADIUS * 0.96)
+                self._spawn_teapot_at(
+                    p1, color_hex=PIPE_BUCKETS[cur["joint_bucket"]]["color"]
+                )
+            elif cur["is_evil"] and roll < 0.28:
                 self._append_sphere_to_bucket(_EVIL_JOINT_BUCKET, p1, JOINT_RADIUS)
                 if self._rng.random() < 0.52:
                     self._spawn_sprite_at(p1)
                 else:
                     self._spawn_harpoon_at(p1)
-                if self._rng.random() < 0.70:
+                if self._rng.random() < 0.65:
                     self._trigger_evil_flash(duration=self._rng.uniform(0.85, 1.15))
             else:
-                self._append_sphere_to_bucket(self._joint_bucket, p1, JOINT_RADIUS)
+                self._append_sphere_to_bucket(cur["joint_bucket"], p1, JOINT_RADIUS)
 
         self._occupied.add(next_cell)
-        self._cur_dir = next_dir
-        self._next_cell = next_cell
-        self.bucketsUpdated.emit()
+        cur["cur_dir"] = next_dir
+        cur["next_cell"] = next_cell
+        return False
 
     def _update_camera(self) -> None:
-        """Elliptical orbit framing the wide 26x14x16 grid edge-to-edge across dual screens."""
+        """Pulled-back elliptical orbit (~1.6x farther) framing the dense 38x20x22 matrix cleanly."""
         t = self._elapsed
-        angle = t * 0.14 + 0.30
+        angle = t * 0.12 + 0.28
         if self._is_multi_monitor:
-            rx, rz = 305.0, 395.0
+            rx, rz = 510.0, 620.0
         else:
-            rx, rz = 340.0, 390.0
+            rx, rz = 540.0, 610.0
         cx = math.sin(angle) * rx
         cz = math.cos(angle) * rz
-        cy = math.sin(t * 0.11) * 58.0 + 22.0
+        cy = math.sin(t * 0.10) * 86.0 + 32.0
         self._camera_pos = QVector3D(cx, cy, cz)
 
         yaw_deg = math.degrees(math.atan2(cx, cz))
@@ -1168,8 +1215,7 @@ class PipesWorldState(QObject):
         self._camera_pitch = pitch_deg
         self._camera_rot = QVector3D(pitch_deg, yaw_deg, 0.0)
 
-    def _camera_front_grid_cell(self, fraction_from_center: float = 0.28) -> tuple[int, int, int]:
-        """Return a grid cell directly along the camera's center line-of-sight."""
+    def _camera_front_grid_cell(self, fraction_from_center: float = 0.36) -> tuple[int, int, int]:
         wx = self._camera_pos.x() * fraction_from_center
         wy = self._camera_pos.y() * fraction_from_center
         wz = self._camera_pos.z() * fraction_from_center
@@ -1183,12 +1229,11 @@ class PipesWorldState(QObject):
 
     @Slot(float)
     def step(self, dt: float) -> None:
-        """Advance smooth pipe growth, orbiting camera, Evil flash/glitch, and reset fade."""
+        """Advance all 3 concurrent pipes, orbiting camera, Evil flash/glitch & fade cycle."""
         safe_dt = max(0.0, min(0.1, float(dt)))
         self._elapsed += safe_dt
         self._update_camera()
 
-        # Update brief Evil meme glitch flash
         if self._flash_timer > 0.0:
             self._flash_timer = max(0.0, self._flash_timer - safe_dt)
             elapsed_f = self._flash_duration - self._flash_timer
@@ -1201,13 +1246,13 @@ class PipesWorldState(QObject):
         else:
             self._flash_opacity = 0.0
 
-        # Update brief 120ms subtle scanline/jitter glitch
         if self._glitch_timer > 0.0:
             self._glitch_timer = max(0.0, self._glitch_timer - safe_dt)
             self._glitch_intensity = self._glitch_timer / 0.12
         else:
             self._glitch_intensity = 0.0
 
+        buckets_dirty = False
         if self._state == _STATE_FADE_IN:
             self._state_elapsed += safe_dt
             u = min(1.0, self._state_elapsed / _FADE_IN_DURATION)
@@ -1218,19 +1263,23 @@ class PipesWorldState(QObject):
                 self._state_elapsed = 0.0
         elif self._state == _STATE_GROW:
             self._fade_opacity = 0.0
-            self._step_progress += safe_dt / _STEP_DURATION
-            while self._step_progress >= 1.0 and self._state == _STATE_GROW:
-                self._step_progress -= 1.0
-                self._complete_current_segment()
-            self._update_head_transform()
+            delta_steps = safe_dt / _STEP_DURATION
+            for cur in self._cursors:
+                if not cur["active"] or self._state != _STATE_GROW:
+                    continue
+                cur["progress"] += delta_steps
+                while cur["progress"] >= 1.0 and cur["active"] and self._state == _STATE_GROW:
+                    cur["progress"] -= 1.0
+                    buckets_dirty = True
+                    if self._complete_cursor_segment(cur):
+                        break
+                self._update_cursor_head(cur)
         elif self._state == _STATE_HOLD:
-            self._head_visible = False
             self._state_elapsed += safe_dt
             if self._state_elapsed >= _HOLD_DURATION:
                 self._state = _STATE_FADE_OUT
                 self._state_elapsed = 0.0
         elif self._state == _STATE_FADE_OUT:
-            self._head_visible = False
             self._state_elapsed += safe_dt
             u = min(1.0, self._state_elapsed / _FADE_OUT_DURATION)
             self._fade_opacity = _smootherstep(u)
@@ -1238,56 +1287,56 @@ class PipesWorldState(QObject):
                 self.reset_sculpture(initial_fade=True)
                 return
 
+        if buckets_dirty:
+            self.bucketsUpdated.emit()
         self.frameUpdated.emit()
 
     # ---- F9 / F10 Debug Verification Actions ----
 
     @Slot()
     def triggerDebugEasterEgg(self) -> None:
-        """F9: Spawn an unobstructed Evil black-red pipe right in view + Sprite + Harpoon + Meme flash."""
+        """F9: Spawn an Evil black-red pipe in center view + Sprite + Harpoon + Meme flash."""
         if self._state != _STATE_GROW:
             self.reset_sculpture(initial_fade=False)
-        else:
-            # Cleanly cap the previous pipe so nothing is ever left floating or broken!
-            self._seal_active_pipe_cleanly()
+        cur = self._cursors[0]
+        self._seal_cursor_cleanly(cur)
 
-        front_cell = self._camera_front_grid_cell(0.32)
-        if not self._start_new_pipe(force_evil=True, preferred_cell=front_cell):
+        front_cell = self._camera_front_grid_cell(0.38)
+        if not self._start_pipe_on_cursor(cur, force_evil=True, preferred_cell=front_cell):
             self.reset_sculpture(initial_fade=False)
-            self._seal_active_pipe_cleanly()
-            self._start_new_pipe(force_evil=True, preferred_cell=front_cell)
+            cur = self._cursors[0]
+            self._seal_cursor_cleanly(cur)
+            self._start_pipe_on_cursor(cur, force_evil=True, preferred_cell=front_cell)
 
-        # Immediately build 3 crisp connected Evil segments right in front of the camera
-        for seg_idx in range(3):
-            p0 = _grid_to_world(*self._cur_cell)
-            p1 = _grid_to_world(*self._next_cell)
+        for seg_idx in range(4):
+            p0 = _grid_to_world(*cur["cur_cell"])
+            p1 = _grid_to_world(*cur["next_cell"])
             self._append_cylinder_to_bucket(_EVIL_SHAFT_BUCKET, p0, p1)
             self._append_sphere_to_bucket(_EVIL_JOINT_BUCKET, p1, JOINT_RADIUS)
             self._segment_count += 1
-            self._pipe_segments += 1
-            self._cur_cell = self._next_cell
-            if seg_idx == 0:
+            cur["pipe_segments"] += 1
+            cur["cur_cell"] = cur["next_cell"]
+            if seg_idx == 1:
                 self._spawn_sprite_at(p1)
-            elif seg_idx == 1:
+            elif seg_idx == 2:
                 self._spawn_harpoon_at(p1)
-            nbrs = self._free_neighbors(self._cur_cell)
+            nbrs = self._free_neighbors(cur["cur_cell"])
             if not nbrs:
                 break
-            turns = [item for item in nbrs if item[0] != self._cur_dir]
+            turns = [item for item in nbrs if item[0] != cur["cur_dir"]]
             d, nxt = self._rng.choice(turns if turns else nbrs)
             self._occupied.add(nxt)
-            self._cur_dir = d
-            self._next_cell = nxt
+            cur["cur_dir"] = d
+            cur["next_cell"] = nxt
 
-        # Keep remaining Evil pipe budget modest so the next pipe resumes rainbow classic colors!
-        self._pipe_budget = self._pipe_segments + self._rng.randint(8, 14)
-        self._step_progress = 0.0
-        self._update_head_transform()
+        cur["pipe_budget"] = cur["pipe_segments"] + self._rng.randint(24, 38)
+        cur["progress"] = 0.0
+        self._update_cursor_head(cur)
         self._trigger_evil_flash(duration=1.10, glitch=True)
         self.bucketsUpdated.emit()
         self.frameUpdated.emit()
         logger.info(
-            "Debug F9 [3D Pipes]: spawned Evil pipe at %s, sprites=%d, harpoons=%d, flash=%r, sprite_url=%s",
+            "Debug F9 [3D Pipes]: Evil pipe at %s | sprites=%d harpoons=%d flash=%r sprite_url=%s",
             front_cell,
             len(self._sprites),
             len(self._harpoons),
@@ -1297,16 +1346,20 @@ class PipesWorldState(QObject):
 
     @Slot()
     def triggerDebugTeapot(self) -> None:
-        """F10: Spawn a high-gloss Utah Teapot right in view & log pipes/assets status."""
+        """F10: Immediately spawn a scaled high-gloss Utah Teapot & log status."""
         if self._state != _STATE_GROW:
             self.reset_sculpture(initial_fade=False)
-        pt = _grid_to_world(*self._cur_cell)
-        col = PIPE_BUCKETS[self._joint_bucket]["color"]
+        cur = self._cursors[0]
+        pt = _grid_to_world(*cur["cur_cell"])
+        col = PIPE_BUCKETS[cur["joint_bucket"]]["color"]
         self._spawn_teapot_at(pt, color_hex=col)
         logger.info(
-            "Debug F10 [3D Pipes]: spawned Utah Teapot (%s) at %s | pipes=%d, segments=%d, teapots=%d | evil_sprite=%s",
+            "Debug F10 [3D Pipes]: spawned Utah Teapot (%s) at %s | grid=%dx%dx%d pipes=%d segs=%d teapots=%d | evil_sprite=%s",
             col,
-            self._cur_cell,
+            cur["cur_cell"],
+            GRID_X,
+            GRID_Y,
+            GRID_Z,
             self._pipe_count,
             self._segment_count,
             len(self._teapots),
@@ -1319,8 +1372,8 @@ class PipesWorldState(QObject):
     def _compute_frustum_params(
         self, sx: float, sy: float, sw: float, sh: float
     ) -> tuple[float, float, float, float, float, float]:
-        near = 10.0
-        far = 2600.0
+        near = 12.0
+        far = 3200.0
         safe_w = max(1.0, float(sw))
         safe_h = max(1.0, float(sh))
 
@@ -1330,9 +1383,9 @@ class PipesWorldState(QObject):
             half_w = half_h * (safe_w / safe_h)
             return (-half_w, half_w, -half_h, half_h, near, far)
 
-        # Calibrated panoramic HFOV (~88 deg) frames the wide 26x14x16 grid edge-to-edge across both screens
+        # Classic ~46-48 deg vertical perspective capped at 88 deg total horizontal FOV across dual screens
         max_half_tan_x = math.tan(math.radians(44.0))
-        target_half_tan_y = math.tan(math.radians(22.0))
+        target_half_tan_y = math.tan(math.radians(23.5))
         k_from_h = (near * target_half_tan_y) / max(1.0, 0.5 * self._ref_h)
         k_from_w = (near * max_half_tan_x) / max(1.0, 0.5 * self._vw)
         k = min(k_from_h, k_from_w)
@@ -1417,26 +1470,27 @@ class PipesWorldState(QObject):
     def _get_camera_pitch(self) -> float:
         return self._camera_pitch
 
-    def _get_head_visible(self) -> bool:
-        return self._head_visible
+    def _head_visible_n(self, idx: int) -> bool:
+        c = self._cursors[idx]
+        return self._state == _STATE_GROW and bool(c["active"]) and c["head_len"] > 0.05
 
-    def _get_head_pos(self) -> QVector3D:
-        return self._head_pos
+    def _head_pos_n(self, idx: int) -> QVector3D:
+        return self._cursors[idx]["head_pos"]
 
-    def _get_head_rot(self) -> QVector3D:
-        return self._head_rot
+    def _head_rot_n(self, idx: int) -> QVector3D:
+        return self._cursors[idx]["head_rot"]
 
-    def _get_head_len(self) -> float:
-        return self._head_len
+    def _head_len_n(self, idx: int) -> float:
+        return float(self._cursors[idx]["head_len"])
 
-    def _get_head_color(self) -> str:
-        return str(PIPE_BUCKETS[self._shaft_bucket]["color"])
+    def _head_color_n(self, idx: int) -> str:
+        return str(PIPE_BUCKETS[self._cursors[idx]["shaft_bucket"]]["color"])
 
-    def _get_head_roughness(self) -> float:
-        return float(PIPE_BUCKETS[self._shaft_bucket]["roughness"])
+    def _head_roughness_n(self, idx: int) -> float:
+        return float(PIPE_BUCKETS[self._cursors[idx]["shaft_bucket"]]["roughness"])
 
-    def _get_head_metalness(self) -> float:
-        return float(PIPE_BUCKETS[self._shaft_bucket]["metalness"])
+    def _head_metalness_n(self, idx: int) -> float:
+        return float(PIPE_BUCKETS[self._cursors[idx]["shaft_bucket"]]["metalness"])
 
     def _get_fade_opacity(self) -> float:
         return self._fade_opacity
@@ -1481,13 +1535,39 @@ class PipesWorldState(QObject):
     cameraRotation = Property(QVector3D, _get_camera_rot, notify=frameUpdated)
     cameraYaw = Property(float, _get_camera_yaw, notify=frameUpdated)
     cameraPitch = Property(float, _get_camera_pitch, notify=frameUpdated)
-    headVisible = Property(bool, _get_head_visible, notify=frameUpdated)
-    headPosition = Property(QVector3D, _get_head_pos, notify=frameUpdated)
-    headRotation = Property(QVector3D, _get_head_rot, notify=frameUpdated)
-    headLength = Property(float, _get_head_len, notify=frameUpdated)
-    headColor = Property(str, _get_head_color, notify=frameUpdated)
-    headRoughness = Property(float, _get_head_roughness, notify=frameUpdated)
-    headMetalness = Property(float, _get_head_metalness, notify=frameUpdated)
+
+    # 3 fixed concurrent pipe-head slots (zero QVariantList per-frame allocation)
+    head0Visible = Property(bool, lambda self: self._head_visible_n(0), notify=frameUpdated)
+    head0Position = Property(QVector3D, lambda self: self._head_pos_n(0), notify=frameUpdated)
+    head0Rotation = Property(QVector3D, lambda self: self._head_rot_n(0), notify=frameUpdated)
+    head0Length = Property(float, lambda self: self._head_len_n(0), notify=frameUpdated)
+    head0Color = Property(str, lambda self: self._head_color_n(0), notify=frameUpdated)
+    head0Roughness = Property(float, lambda self: self._head_roughness_n(0), notify=frameUpdated)
+    head0Metalness = Property(float, lambda self: self._head_metalness_n(0), notify=frameUpdated)
+
+    head1Visible = Property(bool, lambda self: self._head_visible_n(1), notify=frameUpdated)
+    head1Position = Property(QVector3D, lambda self: self._head_pos_n(1), notify=frameUpdated)
+    head1Rotation = Property(QVector3D, lambda self: self._head_rot_n(1), notify=frameUpdated)
+    head1Length = Property(float, lambda self: self._head_len_n(1), notify=frameUpdated)
+    head1Color = Property(str, lambda self: self._head_color_n(1), notify=frameUpdated)
+    head1Roughness = Property(float, lambda self: self._head_roughness_n(1), notify=frameUpdated)
+    head1Metalness = Property(float, lambda self: self._head_metalness_n(1), notify=frameUpdated)
+
+    head2Visible = Property(bool, lambda self: self._head_visible_n(2), notify=frameUpdated)
+    head2Position = Property(QVector3D, lambda self: self._head_pos_n(2), notify=frameUpdated)
+    head2Rotation = Property(QVector3D, lambda self: self._head_rot_n(2), notify=frameUpdated)
+    head2Length = Property(float, lambda self: self._head_len_n(2), notify=frameUpdated)
+    head2Color = Property(str, lambda self: self._head_color_n(2), notify=frameUpdated)
+    head2Roughness = Property(float, lambda self: self._head_roughness_n(2), notify=frameUpdated)
+    head2Metalness = Property(float, lambda self: self._head_metalness_n(2), notify=frameUpdated)
+
+    # Backward-compatible aliases to head 0
+    headVisible = Property(bool, lambda self: self._head_visible_n(0), notify=frameUpdated)
+    headPosition = Property(QVector3D, lambda self: self._head_pos_n(0), notify=frameUpdated)
+    headRotation = Property(QVector3D, lambda self: self._head_rot_n(0), notify=frameUpdated)
+    headLength = Property(float, lambda self: self._head_len_n(0), notify=frameUpdated)
+    headColor = Property(str, lambda self: self._head_color_n(0), notify=frameUpdated)
+
     fadeOpacity = Property(float, _get_fade_opacity, notify=frameUpdated)
     filteredFlashOpacity = Property(float, _get_flash_opacity, notify=frameUpdated)
     filteredFlashText = Property(str, _get_flash_text, notify=frameUpdated)
