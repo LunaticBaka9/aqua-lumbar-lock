@@ -130,6 +130,12 @@ FocusScope {
         active: controller.locked && keyGuard.useMaze3DLayer
         visible: active && status === Loader.Ready
         source: active ? "Maze3DView.qml" : ""
+        onLoaded: {
+            if (item !== null) {
+                item.screenGeometry = keyGuard.screenGeometry
+                item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+            }
+        }
         onStatusChanged: {
             if (status === Loader.Error) {
                 keyGuard.view3DFailed = true
@@ -707,7 +713,11 @@ FocusScope {
                     anchors.left: parent.left
                     anchors.leftMargin: 8
                     text: keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
-                        ? "画布: 3D Maze 经典三维迷宫 · 第一人称自动巡航"
+                        ? ("画布: 3D Maze 经典三维迷宫 · "
+                            + ((typeof mazeWorld !== "undefined" && mazeWorld !== null)
+                                ? ("第 " + mazeWorld.level + " 层 " + mazeWorld.themeName
+                                    + (mazeWorld.isUpsideDown ? " · 天花板翻转" : ""))
+                                : "第一人称自动巡航"))
                         : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
                             ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
                             : (keyGuard.useVideoLayer

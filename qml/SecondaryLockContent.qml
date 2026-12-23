@@ -124,6 +124,12 @@ FocusScope {
             active: controller.locked && keyGuard.useMaze3DLayer
             visible: active && status === Loader.Ready
             source: active ? "Maze3DView.qml" : ""
+            onLoaded: {
+                if (item !== null) {
+                    item.screenGeometry = keyGuard.screenGeometry
+                    item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+                }
+            }
             onStatusChanged: {
                 if (status === Loader.Error) {
                     keyGuard.view3DFailed = true

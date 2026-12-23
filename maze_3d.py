@@ -2,11 +2,17 @@
 
 Provides:
 - Recursive-backtracker solvable 15x15 maze generation
-- Merged lightweight QQuick3DGeometry buffers for walls, floor, and ceiling (3 draw calls total)
-- Procedural 64x64 retro pixel-grain textures (red brick, wood planks, acoustic ceiling)
-- Faceted retro glowing polyhedron goal marker geometry
-- Smooth first-person auto-navigation AI (trapezoidal glide + smooth 90°/180° turns + fade loop)
-- Shared multi-monitor off-axis frustum projection for seamless panoramic dual-screen stitching
+- Merged lightweight QQuick3DGeometry buffers for walls, floor, and ceiling (3 draw calls)
+  with baked per-vertex wall-contact fake AO in UV1.x
+- 4 classic procedural 64x64 retro pixel-grain themes (bevels, single-block variance, deep seams)
+  that automatically rotate every time the player finishes a level and descends to the next floor:
+    0. 经典红砖层 (红砖墙 + 深色木地板 + 灰白石膏天花板)
+    1. 苔藓石砖层 (苔藓石砖墙 + 青石板地 + 暗石天花板)
+    2. 复古大理石层 (复古大理石墙 + 棋盘格/浅石地 + 雕花格栅顶)
+    3. 工业金属层 (工业金属板墙 + 金属网格地 + 暗钢结构顶)
+- Classic corridor floating polyhedron easter eggs that smoothly roll the camera 180° upside-down
+- Smooth first-person auto-navigation AI + spinning glowing exit trophy + level fade loop
+- Calibrated unified-scale multi-monitor off-axis frustum bounds for seamless dual-screen corridors
 """
 
 from __future__ import annotations
@@ -42,8 +48,6 @@ WALL_E = 8
 WALL_ALL = WALL_N | WALL_W | WALL_S | WALL_E
 
 # Cardinal directions ordered counter-clockwise (+90 deg yaw each step)
-# Default QtQuick3D camera looks down -Z (North = yaw 0 deg).
-# Rotating +90 deg around +Y maps (0, 0, -1) -> (-1, 0, 0) (West).
 DIR_NORTH = 0
 DIR_WEST = 1
 DIR_SOUTH = 2
@@ -64,12 +68,79 @@ _STATE_NAVIGATE = 1
 _STATE_CELEBRATE = 2
 _STATE_FADE_OUT = 3
 
-_FADE_IN_DURATION = 0.80
+_FADE_IN_DURATION = 0.85
 _CELEBRATE_DURATION = 1.45
 _FADE_OUT_DURATION = 0.85
-_TURN_90_DURATION = 0.42
-_TURN_180_DURATION = 0.74
-_MOVE_CRUISE_CELLS_PER_SEC = 1.85
+_TURN_90_DURATION = 0.44
+_TURN_180_DURATION = 0.76
+_MOVE_CRUISE_CELLS_PER_SEC = 1.80
+_ROLL_FLIP_DURATION = 0.95
+_EGG_TRIGGER_DIST = 26.0
+_EGG_DISSOLVE_DURATION = 0.38
+
+_VERTEX_STRIDE = 40  # pos3 (12) + norm3 (12) + uv0_2 (8) + uv1_2 (8)
+
+# 4 retro material themes rotated per maze floor
+MAZE_THEMES: tuple[dict, ...] = (
+    {
+        "id": "classic_brick",
+        "name": "经典红砖层",
+        "fogColor": "#08060A",
+        "wallRoughness": 0.94,
+        "floorRoughness": 0.84,
+        "ceilingRoughness": 0.96,
+        "wallMetalness": 0.0,
+        "floorMetalness": 0.0,
+        "ceilingMetalness": 0.0,
+        "wallSpecular": 0.12,
+        "floorSpecular": 0.16,
+        "ceilingSpecular": 0.08,
+    },
+    {
+        "id": "mossy_stone",
+        "name": "苔藓石砖层",
+        "fogColor": "#050908",
+        "wallRoughness": 0.96,
+        "floorRoughness": 0.86,
+        "ceilingRoughness": 0.96,
+        "wallMetalness": 0.0,
+        "floorMetalness": 0.0,
+        "ceilingMetalness": 0.0,
+        "wallSpecular": 0.10,
+        "floorSpecular": 0.18,
+        "ceilingSpecular": 0.08,
+    },
+    {
+        "id": "retro_marble",
+        "name": "复古大理石层",
+        "fogColor": "#07070C",
+        "wallRoughness": 0.62,
+        "floorRoughness": 0.56,
+        "ceilingRoughness": 0.84,
+        "wallMetalness": 0.04,
+        "floorMetalness": 0.04,
+        "ceilingMetalness": 0.02,
+        "wallSpecular": 0.28,
+        "floorSpecular": 0.30,
+        "ceilingSpecular": 0.14,
+    },
+    {
+        "id": "industrial_metal",
+        "name": "工业金属层",
+        "fogColor": "#06080B",
+        "wallRoughness": 0.54,
+        "floorRoughness": 0.48,
+        "ceilingRoughness": 0.66,
+        "wallMetalness": 0.26,
+        "floorMetalness": 0.30,
+        "ceilingMetalness": 0.22,
+        "wallSpecular": 0.36,
+        "floorSpecular": 0.38,
+        "ceilingSpecular": 0.24,
+    },
+)
+
+_THEME_TEXTURE_CACHE: dict[tuple[int, str], QByteArray] = {}
 
 
 def _clamp_u8(val: float) -> int:
@@ -102,8 +173,8 @@ def _trapezoid_progress(s: float, ramp_frac: float) -> float:
 
 
 def _configure_maze_attributes(geom: QQuick3DGeometry) -> None:
-    """Attach standard interleaved (pos3, norm3, uv2) float32 + uint32 index layout."""
-    geom.setStride(32)
+    """Attach interleaved (pos3, norm3, uv0_2, uv1_2) float32 + uint32 index layout."""
+    geom.setStride(_VERTEX_STRIDE)
     geom.setPrimitiveType(QQuick3DGeometry.PrimitiveType.Triangles)
     geom.addAttribute(
         QQuick3DGeometry.Attribute.Semantic.PositionSemantic,
@@ -116,8 +187,13 @@ def _configure_maze_attributes(geom: QQuick3DGeometry) -> None:
         QQuick3DGeometry.Attribute.ComponentType.F32Type,
     )
     geom.addAttribute(
-        QQuick3DGeometry.Attribute.Semantic.TexCoordSemantic,
+        QQuick3DGeometry.Attribute.Semantic.TexCoord0Semantic,
         24,
+        QQuick3DGeometry.Attribute.ComponentType.F32Type,
+    )
+    geom.addAttribute(
+        QQuick3DGeometry.Attribute.Semantic.TexCoord1Semantic,
+        32,
         QQuick3DGeometry.Attribute.ComponentType.F32Type,
     )
     geom.addAttribute(
@@ -128,10 +204,12 @@ def _configure_maze_attributes(geom: QQuick3DGeometry) -> None:
 
 
 def _pack_mesh_payload(
-    verts: list[tuple[float, float, float, float, float, float, float, float]],
+    verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ],
     indices: list[int],
 ) -> tuple[QByteArray, QByteArray, QVector3D, QVector3D]:
-    """Pack interleaved float32 vertices + uint32 indices and AABB bounds."""
+    """Pack interleaved 10-float vertices + uint32 indices and AABB bounds."""
     if not verts or not indices:
         return (
             QByteArray(),
@@ -147,10 +225,10 @@ def _pack_mesh_payload(
     max_y = max(v[1] for v in verts)
     max_z = max(v[2] for v in verts)
 
-    vbuf = bytearray(len(verts) * 32)
-    pack_v = struct.Struct("<8f").pack_into
+    vbuf = bytearray(len(verts) * _VERTEX_STRIDE)
+    pack_v = struct.Struct("<10f").pack_into
     for i, v in enumerate(verts):
-        pack_v(vbuf, i * 32, *v)
+        pack_v(vbuf, i * _VERTEX_STRIDE, *v)
 
     ibuf = struct.pack(f"<{len(indices)}I", *indices)
     return (
@@ -162,7 +240,31 @@ def _pack_mesh_payload(
 
 
 def _append_quad(
-    verts: list[tuple[float, float, float, float, float, float, float, float]],
+    verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ],
+    indices: list[int],
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    p2: tuple[float, float, float],
+    p3: tuple[float, float, float],
+    normal: tuple[float, float, float],
+    ao: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0),
+) -> None:
+    """Append a single-sided CCW quad with standard 0..1 UVs and per-vertex AO in UV1.x."""
+    nx, ny, nz = normal
+    base = len(verts)
+    verts.append((*p0, nx, ny, nz, 0.0, 0.0, ao[0], 0.0))
+    verts.append((*p1, nx, ny, nz, 1.0, 0.0, ao[1], 0.0))
+    verts.append((*p2, nx, ny, nz, 1.0, 1.0, ao[2], 0.0))
+    verts.append((*p3, nx, ny, nz, 0.0, 1.0, ao[3], 0.0))
+    indices.extend((base, base + 1, base + 2, base, base + 2, base + 3))
+
+
+def _append_oriented_quad(
+    verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ],
     indices: list[int],
     p0: tuple[float, float, float],
     p1: tuple[float, float, float],
@@ -170,14 +272,17 @@ def _append_quad(
     p3: tuple[float, float, float],
     normal: tuple[float, float, float],
 ) -> None:
-    """Append a single-sided CCW quad with standard 0..1 UVs."""
-    nx, ny, nz = normal
-    base = len(verts)
-    verts.append((*p0, nx, ny, nz, 0.0, 0.0))
-    verts.append((*p1, nx, ny, nz, 1.0, 0.0))
-    verts.append((*p2, nx, ny, nz, 1.0, 1.0))
-    verts.append((*p3, nx, ny, nz, 0.0, 1.0))
-    indices.extend((base, base + 1, base + 2, base, base + 2, base + 3))
+    """Append a CCW quad guaranteed to face along `normal`."""
+    nx, ny, nz = _normalize(*normal)
+    ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx = uy * vz - uz * vy
+    cy = uz * vx - ux * vz
+    cz = ux * vy - uy * vx
+    if cx * nx + cy * ny + cz * nz < 0.0:
+        _append_quad(verts, indices, p1, p0, p3, p2, (nx, ny, nz))
+    else:
+        _append_quad(verts, indices, p0, p1, p2, p3, (nx, ny, nz))
 
 
 def generate_recursive_backtracker_maze(
@@ -213,18 +318,114 @@ def generate_recursive_backtracker_maze(
     return grid
 
 
+def _corner_ao(
+    grid: list[list[int]],
+    rows: int,
+    cols: int,
+    r: int,
+    c: int,
+    dr: int,
+    dc: int,
+) -> float:
+    """Compute contact fake-AO for a floor/ceiling corner based on adjacent walls."""
+    mask = grid[r][c]
+    wall_v = bool(mask & (WALL_N if dr < 0 else WALL_S))
+    wall_h = bool(mask & (WALL_W if dc < 0 else WALL_E))
+    if wall_v and wall_h:
+        return 0.34
+    if wall_v or wall_h:
+        return 0.44
+    # Check convex pillar corner sticking in from orthogonal neighbor cells
+    nr, nc = r + dr, c + dc
+    pillar = False
+    if 0 <= nr < rows and (grid[nr][c] & (WALL_W if dc < 0 else WALL_E)):
+        pillar = True
+    if 0 <= nc < cols and (grid[r][nc] & (WALL_N if dr < 0 else WALL_S)):
+        pillar = True
+    return 0.72 if pillar else 1.0
+
+
+def _append_subdivided_plane_cell(
+    verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ],
+    indices: list[int],
+    *,
+    x0: float,
+    x1: float,
+    z0: float,
+    z1: float,
+    y: float,
+    is_ceiling: bool,
+    ao_nw: float,
+    ao_n: float,
+    ao_ne: float,
+    ao_w: float,
+    ao_c: float,
+    ao_e: float,
+    ao_sw: float,
+    ao_s: float,
+    ao_se: float,
+) -> None:
+    """Append a 9-vertex (2x2) floor/ceiling cell so wall-contact fake-AO hugs wall edges cleanly."""
+    xm = 0.5 * (x0 + x1)
+    zm = 0.5 * (z0 + z1)
+    ny = -1.0 if is_ceiling else 1.0
+
+    # 3x3 grid indexed (row_z 0..2 = z0, zm, z1; col_x 0..2 = x0, xm, x1)
+    # UV0 matches original full-cell orientation:
+    #   Floor:   (x0,z1)=(0,0), (x1,z1)=(1,0), (x1,z0)=(1,1), (x0,z0)=(0,1)
+    #   Ceiling: (x0,z0)=(0,0), (x1,z0)=(1,0), (x1,z1)=(1,1), (x0,z1)=(0,1)
+    xs = (x0, xm, x1)
+    zs = (z0, zm, z1)
+    us = (0.0, 0.5, 1.0)
+    vs = (0.0, 0.5, 1.0) if is_ceiling else (1.0, 0.5, 0.0)
+    aos = (
+        (ao_nw, ao_n, ao_ne),
+        (ao_w, ao_c, ao_e),
+        (ao_sw, ao_s, ao_se),
+    )
+
+    base = len(verts)
+    for iz in range(3):
+        for ix in range(3):
+            verts.append(
+                (xs[ix], y, zs[iz], 0.0, ny, 0.0, us[ix], vs[iz], aos[iz][ix], 0.0)
+            )
+
+    # 4 sub-quads -> 8 triangles with exact CCW winding
+    for iz in range(2):
+        for ix in range(2):
+            tl = base + iz * 3 + ix
+            tr = tl + 1
+            bl = tl + 3
+            br = bl + 1
+            if is_ceiling:
+                # Normal -Y: (tl, tr, br) and (tl, br, bl)
+                indices.extend((tl, tr, br, tl, br, bl))
+            else:
+                # Normal +Y: (bl, br, tr) and (bl, tr, tl)
+                indices.extend((bl, br, tr, bl, tr, tl))
+
+
 def _build_merged_maze_meshes(
     grid: list[list[int]],
 ) -> dict[str, tuple[QByteArray, QByteArray, QVector3D, QVector3D]]:
-    """Merge all walls, floor tiles, and ceiling tiles into 3 lightweight GPU buffers."""
+    """Merge all walls, floor tiles, and ceiling tiles into 3 lightweight GPU buffers with AO."""
     rows = len(grid)
     cols = len(grid[0]) if rows else 0
 
-    wall_verts: list[tuple[float, float, float, float, float, float, float, float]] = []
+    wall_verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ] = []
     wall_indices: list[int] = []
-    floor_verts: list[tuple[float, float, float, float, float, float, float, float]] = []
+    floor_verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ] = []
     floor_indices: list[int] = []
-    ceil_verts: list[tuple[float, float, float, float, float, float, float, float]] = []
+    ceil_verts: list[
+        tuple[float, float, float, float, float, float, float, float, float, float]
+    ] = []
     ceil_indices: list[int] = []
 
     s = CELL_SIZE
@@ -238,29 +439,60 @@ def _build_merged_maze_meshes(
             x1 = (c + 1) * s
             mask = grid[r][c]
 
-            # Floor quad (+Y normal)
-            _append_quad(
+            ao_n = 0.44 if (mask & WALL_N) else 1.0
+            ao_s = 0.44 if (mask & WALL_S) else 1.0
+            ao_w = 0.44 if (mask & WALL_W) else 1.0
+            ao_e = 0.44 if (mask & WALL_E) else 1.0
+            ao_nw = _corner_ao(grid, rows, cols, r, c, -1, -1)
+            ao_ne = _corner_ao(grid, rows, cols, r, c, -1, 1)
+            ao_sw = _corner_ao(grid, rows, cols, r, c, 1, -1)
+            ao_se = _corner_ao(grid, rows, cols, r, c, 1, 1)
+
+            # Subdivided floor cell (+Y normal) with exact wall-edge fake AO
+            _append_subdivided_plane_cell(
                 floor_verts,
                 floor_indices,
-                (x0, 0.0, z1),
-                (x1, 0.0, z1),
-                (x1, 0.0, z0),
-                (x0, 0.0, z0),
-                (0.0, 1.0, 0.0),
+                x0=x0,
+                x1=x1,
+                z0=z0,
+                z1=z1,
+                y=0.0,
+                is_ceiling=False,
+                ao_nw=ao_nw,
+                ao_n=ao_n,
+                ao_ne=ao_ne,
+                ao_w=ao_w,
+                ao_c=1.0,
+                ao_e=ao_e,
+                ao_sw=ao_sw,
+                ao_s=ao_s,
+                ao_se=ao_se,
             )
-            # Ceiling quad (-Y normal)
-            _append_quad(
+            # Subdivided ceiling cell (-Y normal) with exact wall-edge fake AO
+            _append_subdivided_plane_cell(
                 ceil_verts,
                 ceil_indices,
-                (x0, h, z0),
-                (x1, h, z0),
-                (x1, h, z1),
-                (x0, h, z1),
-                (0.0, -1.0, 0.0),
+                x0=x0,
+                x1=x1,
+                z0=z0,
+                z1=z1,
+                y=h,
+                is_ceiling=True,
+                ao_nw=ao_nw,
+                ao_n=ao_n,
+                ao_ne=ao_ne,
+                ao_w=ao_w,
+                ao_c=1.0,
+                ao_e=ao_e,
+                ao_sw=ao_sw,
+                ao_s=ao_s,
+                ao_se=ao_se,
             )
 
-            # Inward-facing wall quads with exact CCW winding so back-face culling eliminates Z-fighting
+            # Inward-facing wall quads with CCW winding + concave corner vertical crease AO
             if mask & WALL_N:
+                ao_l = 0.62 if (mask & WALL_W) else 0.96
+                ao_r = 0.62 if (mask & WALL_E) else 0.96
                 _append_quad(
                     wall_verts,
                     wall_indices,
@@ -269,8 +501,11 @@ def _build_merged_maze_meshes(
                     (x1, h, z0),
                     (x0, h, z0),
                     (0.0, 0.0, 1.0),
+                    (ao_l, ao_r, ao_r, ao_l),
                 )
             if mask & WALL_S:
+                ao_l = 0.62 if (mask & WALL_E) else 0.96
+                ao_r = 0.62 if (mask & WALL_W) else 0.96
                 _append_quad(
                     wall_verts,
                     wall_indices,
@@ -279,8 +514,11 @@ def _build_merged_maze_meshes(
                     (x0, h, z1),
                     (x1, h, z1),
                     (0.0, 0.0, -1.0),
+                    (ao_l, ao_r, ao_r, ao_l),
                 )
             if mask & WALL_W:
+                ao_l = 0.62 if (mask & WALL_S) else 0.96
+                ao_r = 0.62 if (mask & WALL_N) else 0.96
                 _append_quad(
                     wall_verts,
                     wall_indices,
@@ -289,8 +527,11 @@ def _build_merged_maze_meshes(
                     (x0, h, z0),
                     (x0, h, z1),
                     (1.0, 0.0, 0.0),
+                    (ao_l, ao_r, ao_r, ao_l),
                 )
             if mask & WALL_E:
+                ao_l = 0.62 if (mask & WALL_N) else 0.96
+                ao_r = 0.62 if (mask & WALL_S) else 0.96
                 _append_quad(
                     wall_verts,
                     wall_indices,
@@ -299,6 +540,7 @@ def _build_merged_maze_meshes(
                     (x1, h, z1),
                     (x1, h, z0),
                     (-1.0, 0.0, 0.0),
+                    (ao_l, ao_r, ao_r, ao_l),
                 )
 
     return {
@@ -313,12 +555,11 @@ def _plan_wall_follower_route(
     rng: random.Random,
     *,
     follow_left: bool,
-) -> tuple[tuple[int, int], int, tuple[int, int], list[dict]]:
-    """Plan an authentic classic 3D Maze wall-following route ending at a dramatic dead-end trophy."""
+) -> tuple[tuple[int, int], int, tuple[int, int], list[dict], list[tuple[int, int]]]:
+    """Plan a classic 3D Maze wall-following route, exit goal, and 1-2 corridor flip eggs."""
     rows = len(grid)
     cols = len(grid[0])
 
-    # Prefer starting in a dead-end or corner corridor so the first view is framed cleanly
     dead_ends: list[tuple[int, int]] = []
     for r in range(rows):
         for c in range(cols):
@@ -326,17 +567,12 @@ def _plan_wall_follower_route(
             if len(open_dirs) == 1:
                 dead_ends.append((r, c))
 
-    if dead_ends:
-        start = rng.choice(dead_ends)
-    else:
-        start = (0, 0)
-
+    start = rng.choice(dead_ends) if dead_ends else (0, 0)
     open_from_start = [
         d for d in range(4) if not (grid[start[0]][start[1]] & _DIR_WALL_BIT[d])
     ]
     start_dir = rng.choice(open_from_start) if open_from_start else DIR_NORTH
 
-    # Simulate classic left-hand / right-hand wall follower (naturally includes 90° & 180° turns)
     cur_r, cur_c = start
     cur_dir = start_dir
     cell_sequence: list[tuple[int, int]] = [start]
@@ -374,7 +610,6 @@ def _plan_wall_follower_route(
         if not moved or len(first_visit_idx) >= rows * cols:
             break
 
-    # Pick a dead-end goal reached around step 36..70 (~35-55s per maze level)
     dead_end_set = set(dead_ends)
     dead_end_set.discard(start)
     target_step = rng.randint(42, 62)
@@ -394,7 +629,47 @@ def _plan_wall_follower_route(
 
     trimmed_cells = cell_sequence[: goal_idx + 1]
 
-    # Convert step sequence into coalesced straight move runs + smooth 90°/180° turns
+    # Pick 1-2 well-spaced corridor cells along the journey for classic 180-deg flip polyhedrons
+    egg_cells: list[tuple[int, int]] = []
+    if len(trimmed_cells) >= 12:
+        forbidden = {start, goal_cell, trimmed_cells[-2]}
+        # Prefer interior corridor cells (not at the very start or right next to goal)
+        eligible: list[tuple[int, tuple[int, int]]] = []
+        seen_egg: set[tuple[int, int]] = set()
+        for idx in range(4, len(trimmed_cells) - 3):
+            cell = trimmed_cells[idx]
+            if cell in forbidden or cell in seen_egg:
+                continue
+            seen_egg.add(cell)
+            eligible.append((idx, cell))
+
+        if eligible:
+            want_count = 2 if (len(eligible) >= 10 and rng.random() < 0.45) else 1
+            if want_count == 1:
+                mid_pool = [
+                    c
+                    for idx, c in eligible
+                    if len(trimmed_cells) * 0.22 <= idx <= len(trimmed_cells) * 0.72
+                ]
+                egg_cells.append(rng.choice(mid_pool if mid_pool else [c for _, c in eligible]))
+            else:
+                first_pool = [
+                    c
+                    for idx, c in eligible
+                    if len(trimmed_cells) * 0.16 <= idx <= len(trimmed_cells) * 0.42
+                ]
+                second_pool = [
+                    c
+                    for idx, c in eligible
+                    if len(trimmed_cells) * 0.56 <= idx <= len(trimmed_cells) * 0.82
+                ]
+                if first_pool:
+                    egg_cells.append(rng.choice(first_pool))
+                if second_pool:
+                    c2 = rng.choice(second_pool)
+                    if c2 not in egg_cells:
+                        egg_cells.append(c2)
+
     actions: list[dict] = []
     facing = start_dir
     yaw = _DIR_YAW_DEG[facing]
@@ -434,7 +709,6 @@ def _plan_wall_follower_route(
             yaw += delta_yaw
             facing = next_dir
 
-        # Coalesce consecutive straight cells along the same direction into one smooth glide
         run_start = i
         while i < n_steps:
             ar, ac = trimmed_cells[i]
@@ -451,7 +725,6 @@ def _plan_wall_follower_route(
         end_z = (er + 0.5) * CELL_SIZE
         dist_cells = float(i - run_start)
 
-        # On the final run into the goal cell, stop 0.64 cells before the polyhedron so it frames cleanly
         if i == n_steps:
             f_dr, f_dc = _DIR_DELTAS[facing]
             stop_back = 0.64
@@ -474,191 +747,716 @@ def _plan_wall_follower_route(
             }
         )
 
-    return start, start_dir, goal_cell, actions
+    return start, start_dir, goal_cell, actions, egg_cells
 
 
-class MazeBrickTextureData(QQuick3DTextureData):
-    """Procedural 64x64 retro pixel-grain red brick wall texture (Win95 3D Maze style)."""
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._build()
-
-    def _build(self) -> None:
-        size = 64
-        buf = bytearray(size * size * 4)
-        rng = random.Random(19950824)
-
-        brick_h = 8
-        brick_w = 16
-        rows = size // brick_h
-        cols = size // brick_w
-
-        # Deterministic per-brick terracotta/crimson palette variation
-        brick_tones: list[list[tuple[float, float, float]]] = []
-        for br in range(rows):
-            row_tones: list[tuple[float, float, float]] = []
-            for _bc in range(cols):
-                base_r = rng.uniform(146.0, 186.0)
-                base_g = rng.uniform(46.0, 68.0)
-                base_b = rng.uniform(32.0, 48.0)
-                row_tones.append((base_r, base_g, base_b))
-            brick_tones.append(row_tones)
-
-        idx = 0
-        for py in range(size):
-            row = py // brick_h
-            ly = py % brick_h
-            stagger = (brick_w // 2) if (row % 2 == 1) else 0
-            for px in range(size):
-                sx = (px + stagger) % size
-                col = sx // brick_w
-                lx = sx % brick_w
-
-                grain = rng.uniform(-13.0, 13.0)
-                speckle = rng.uniform(-22.0, 14.0) if rng.random() < 0.14 else 0.0
-
-                if ly == 0 or lx == 0:
-                    # Recessed warm-gray mortar seam
-                    m = 120.0 + grain * 0.75 + speckle * 0.4
-                    r_c = m + 4.0
-                    g_c = m - 2.0
-                    b_c = m - 10.0
-                else:
-                    br_r, br_g, br_b = brick_tones[row][col]
-                    shade = 1.0
-                    if ly == brick_h - 1 or lx == 1:
-                        # Classic crisp pixel-art top/left bevel highlight
-                        shade = 1.13
-                    elif ly == 1 or lx == brick_w - 1:
-                        # Subtle bottom/right edge shadow
-                        shade = 0.84
-                    r_c = br_r * shade + grain + speckle
-                    g_c = br_g * shade + grain * 0.65 + speckle * 0.5
-                    b_c = br_b * shade + grain * 0.55 + speckle * 0.4
-
-                buf[idx] = _clamp_u8(r_c)
-                buf[idx + 1] = _clamp_u8(g_c)
-                buf[idx + 2] = _clamp_u8(b_c)
-                buf[idx + 3] = 255
-                idx += 4
-
-        self.setSize(QSize(size, size))
-        self.setFormat(QQuick3DTextureData.Format.RGBA8)
-        self.setHasTransparency(False)
-        self.setTextureData(QByteArray(bytes(buf)))
+# =============================================================================
+# 4 Retro 64x64 Procedural Pixel-Art Texture Themes (Nearest-Filtered)
+# =============================================================================
 
 
-class MazeFloorTextureData(QQuick3DTextureData):
-    """Procedural 64x64 retro pixel-grain warm oak wood plank floor texture."""
+def _gen_theme0_brick_wall() -> bytes:
+    """Theme 0 Wall: Aged deep red-terracotta bricks with bevels, grain & irregular dark mortar."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19950824)
+    brick_h, brick_w = 8, 16
+    rows, cols = size // brick_h, size // brick_w
 
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._build()
+    brick_tones: list[list[tuple[float, float, float]]] = []
+    for _r in range(rows):
+        row_t: list[tuple[float, float, float]] = []
+        for _c in range(cols):
+            # Strong per-brick variation: some darker burnt bricks, some warmer clay bricks
+            variant = rng.random()
+            if variant < 0.22:
+                tone = (rng.uniform(118, 138), rng.uniform(36, 48), rng.uniform(26, 36))
+            elif variant < 0.78:
+                tone = (rng.uniform(140, 174), rng.uniform(44, 62), rng.uniform(30, 44))
+            else:
+                tone = (rng.uniform(164, 188), rng.uniform(60, 78), rng.uniform(36, 52))
+            row_t.append(tone)
+        brick_tones.append(row_t)
 
-    def _build(self) -> None:
-        size = 64
-        buf = bytearray(size * size * 4)
-        rng = random.Random(19980625)
+    # Slight organic mortar thickness jitter per brick edge
+    idx = 0
+    for py in range(size):
+        row = py // brick_h
+        ly = py % brick_h
+        stagger = (brick_w // 2) if (row % 2 == 1) else 0
+        for px in range(size):
+            sx = (px + stagger) % size
+            col = sx // brick_w
+            lx = sx % brick_w
 
-        plank_h = 16
-        planks = size // plank_h
-        plank_base = [
-            (
-                rng.uniform(132.0, 158.0),
-                rng.uniform(92.0, 114.0),
-                rng.uniform(54.0, 70.0),
+            grain = rng.uniform(-16.0, 16.0)
+            grit = rng.uniform(-28.0, 12.0) if rng.random() < 0.18 else 0.0
+            uneven_mortar = (ly == 1 and rng.random() < 0.14) or (
+                lx == 1 and rng.random() < 0.12
             )
-            for _ in range(planks)
-        ]
-        joint_x = [8, 38, 22, 52]
 
-        idx = 0
-        for py in range(size):
-            plank = py // plank_h
-            ly = py % plank_h
-            pr, pg, pb = plank_base[plank]
-            jx = joint_x[plank % len(joint_x)]
-            for px in range(size):
-                grain_wave = (
-                    math.sin((py + plank * 3.7) * 0.82 + math.sin(px * 0.14) * 1.4) * 9.5
-                    + math.cos((py * 1.75) + px * 0.07) * 4.5
-                )
-                pixel_noise = rng.uniform(-9.0, 9.0)
-
-                if ly == 0 or px == jx:
-                    # Dark plank seam groove
-                    r_c = 54.0 + pixel_noise * 0.5
-                    g_c = 36.0 + pixel_noise * 0.4
-                    b_c = 22.0 + pixel_noise * 0.3
-                elif (
-                    ly in (3, plank_h - 3)
-                    and abs((px - jx) % size) in (2, size - 2)
-                ):
-                    # Tiny retro brass/iron plank nail dot
-                    r_c = 66.0
-                    g_c = 48.0
-                    b_c = 34.0
+            if ly == 0 or lx == 0 or uneven_mortar:
+                # Deep, uneven charcoal-taupe mortar joint
+                m = 66.0 + grain * 0.7 + grit * 0.35
+                r_c, g_c, b_c = m + 3.0, m - 2.0, m - 7.0
+            else:
+                br_r, br_g, br_b = brick_tones[row][col]
+                # Crisp top (ly=brick_h-1) / left (lx=1) highlight; bottom (ly=1) / right (lx=brick_w-1) shadow
+                if ly == brick_h - 1 or lx == 1:
+                    bevel = 1.18
+                elif ly == 1 or lx == brick_w - 1:
+                    bevel = 0.72
+                elif ly == brick_h - 2 and lx == 2:
+                    bevel = 1.07
                 else:
-                    bevel = 1.07 if ly == 1 else (0.91 if ly == plank_h - 1 else 1.0)
-                    r_c = pr * bevel + grain_wave + pixel_noise
-                    g_c = pg * bevel + grain_wave * 0.78 + pixel_noise * 0.8
-                    b_c = pb * bevel + grain_wave * 0.52 + pixel_noise * 0.6
+                    bevel = 1.0
+                r_c = br_r * bevel + grain + grit
+                g_c = br_g * bevel + grain * 0.65 + grit * 0.55
+                b_c = br_b * bevel + grain * 0.55 + grit * 0.45
 
-                buf[idx] = _clamp_u8(r_c)
-                buf[idx + 1] = _clamp_u8(g_c)
-                buf[idx + 2] = _clamp_u8(b_c)
-                buf[idx + 3] = 255
-                idx += 4
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
 
-        self.setSize(QSize(size, size))
+
+def _gen_theme0_dark_wood_floor() -> bytes:
+    """Theme 0 Floor: Rich dark aged walnut/oak planks with bevels, deep seams & iron nails."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19980625)
+    plank_h = 16
+    planks = size // plank_h
+    plank_base = [
+        (rng.uniform(86, 114), rng.uniform(56, 76), rng.uniform(32, 46))
+        for _ in range(planks)
+    ]
+    joints = (10, 42, 24, 54)
+
+    idx = 0
+    for py in range(size):
+        plank = py // plank_h
+        ly = py % plank_h
+        pr, pg, pb = plank_base[plank]
+        jx = joints[plank % len(joints)]
+        for px in range(size):
+            knot = math.exp(
+                -(((px - ((jx + 22) % size)) ** 2) / 28.0 + ((ly - 8) ** 2) / 10.0)
+            )
+            grain = (
+                math.sin((py + plank * 3.1) * 0.90 + math.sin(px * 0.16) * 1.6) * 10.0
+                + math.cos(py * 1.9 + px * 0.08) * 5.0
+                - knot * 22.0
+            )
+            noise = rng.uniform(-11.0, 11.0)
+            dx_j = (px - jx) % size
+
+            if ly == 0 or dx_j == 0 or (ly == plank_h - 1 and rng.random() < 0.12):
+                r_c = 30.0 + noise * 0.45
+                g_c = 20.0 + noise * 0.35
+                b_c = 13.0 + noise * 0.25
+            elif ly in (3, plank_h - 4) and dx_j in (2, size - 2):
+                r_c, g_c, b_c = 38.0, 30.0, 24.0
+            else:
+                if ly == plank_h - 1 or dx_j == 1:
+                    bevel = 1.14
+                elif ly == 1 or dx_j == size - 1:
+                    bevel = 0.78
+                else:
+                    bevel = 1.0
+                r_c = pr * bevel + grain + noise
+                g_c = pg * bevel + grain * 0.74 + noise * 0.8
+                b_c = pb * bevel + grain * 0.50 + noise * 0.6
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme0_plaster_ceiling() -> bytes:
+    """Theme 0 Ceiling: Muted gray-white plaster/acoustic ceiling tiles with beveled grid & stipple."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(20011025)
+    tile = 32
+    tile_shift = [[rng.uniform(-9.0, 9.0) for _ in range(2)] for _ in range(2)]
+
+    idx = 0
+    for py in range(size):
+        ty = py % tile
+        ry = py // tile
+        for px in range(size):
+            tx = px % tile
+            rx = px // tile
+            mottle = math.sin(px * 0.19) * math.cos(py * 0.17) * 7.0
+            grain = rng.uniform(-12.0, 12.0)
+            pinhole = -34.0 if rng.random() < 0.095 else 0.0
+            t_off = tile_shift[ry][rx]
+
+            if tx == 0 or ty == 0:
+                base = 84.0 + grain * 0.45
+            elif tx == 1 or ty == tile - 1:
+                base = 166.0 + t_off + grain * 0.5
+            elif tx == tile - 1 or ty == 1:
+                base = 114.0 + t_off + grain * 0.5
+            else:
+                base = 144.0 + t_off + mottle + grain + pinhole
+
+            buf[idx] = _clamp_u8(base + 2.0)
+            buf[idx + 1] = _clamp_u8(base + 1.0)
+            buf[idx + 2] = _clamp_u8(base - 4.0)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme1_mossy_stone_wall() -> bytes:
+    """Theme 1 Wall: Ashlar dungeon stone blocks with crevices, chiseled bevels & emerald moss."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19960315)
+    row_h = 16
+    col_w = 16
+    rows, cols = size // row_h, size // col_w
+
+    stone_tones = [
+        [
+            (rng.uniform(76, 114), rng.uniform(82, 118), rng.uniform(78, 112))
+            for _ in range(cols)
+        ]
+        for _ in range(rows)
+    ]
+    moss_seed = [[rng.random() for _ in range(cols)] for _ in range(rows)]
+
+    idx = 0
+    for py in range(size):
+        row = py // row_h
+        ly = py % row_h
+        stagger = 8 if (row % 2 == 1) else 0
+        for px in range(size):
+            sx = (px + stagger) % size
+            col = sx // col_w
+            lx = sx % col_w
+
+            grain = rng.uniform(-15.0, 15.0)
+            pit = rng.uniform(-30.0, -10.0) if rng.random() < 0.14 else 0.0
+            moss_wave = (
+                math.sin(px * 0.24 + py * 0.16) * 0.5
+                + math.cos(px * 0.13 - py * 0.29) * 0.5
+            )
+            near_joint = ly <= 2 or ly >= row_h - 3 or lx <= 2 or lx >= col_w - 2
+            is_moss = (
+                (near_joint and moss_wave > 0.12 and rng.random() < 0.72)
+                or (moss_seed[row][col] > 0.62 and moss_wave > 0.35 and rng.random() < 0.65)
+            )
+            uneven_seam = (ly == 1 and rng.random() < 0.18) or (
+                lx == 1 and rng.random() < 0.16
+            )
+
+            if ly == 0 or lx == 0 or uneven_seam:
+                if is_moss:
+                    r_c, g_c, b_c = 28.0 + grain * 0.4, 56.0 + grain * 0.6, 24.0 + grain * 0.4
+                else:
+                    m = 36.0 + grain * 0.5
+                    r_c, g_c, b_c = m, m + 3.0, m + 1.0
+            else:
+                sr, sg, sb = stone_tones[row][col]
+                if ly == row_h - 1 or lx == 1:
+                    bevel = 1.20
+                elif ly == 1 or lx == col_w - 1:
+                    bevel = 0.68
+                else:
+                    bevel = 1.0
+                r_c = sr * bevel + grain + pit
+                g_c = sg * bevel + grain + pit
+                b_c = sb * bevel + grain + pit
+                if is_moss:
+                    blend = rng.uniform(0.55, 0.85)
+                    mr = 42.0 + rng.uniform(-8, 12)
+                    mg = 88.0 + rng.uniform(-14, 18)
+                    mb = 34.0 + rng.uniform(-8, 10)
+                    r_c = r_c * (1.0 - blend) + mr * blend
+                    g_c = g_c * (1.0 - blend) + mg * blend
+                    b_c = b_c * (1.0 - blend) + mb * blend
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme1_bluestone_floor() -> bytes:
+    """Theme 1 Floor: Damp bluestone flagstone slabs with mossy dark joints & bevels."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19960910)
+    slab_h, slab_w = 16, 32
+    slabs = [
+        [
+            (rng.uniform(56, 78), rng.uniform(68, 92), rng.uniform(76, 102))
+            for _ in range(size // slab_w)
+        ]
+        for _ in range(size // slab_h)
+    ]
+
+    idx = 0
+    for py in range(size):
+        row = py // slab_h
+        ly = py % slab_h
+        stagger = 14 if (row % 2 == 1) else 0
+        for px in range(size):
+            sx = (px + stagger) % size
+            col = sx // slab_w
+            lx = sx % slab_w
+
+            grain = rng.uniform(-12.0, 12.0)
+            damp = math.sin(px * 0.21 + py * 0.17) * 7.0
+            if ly == 0 or lx == 0 or (ly == 1 and rng.random() < 0.14):
+                moss_seam = rng.random() < 0.30
+                r_c = (26.0 if moss_seam else 28.0) + grain * 0.4
+                g_c = (44.0 if moss_seam else 32.0) + grain * 0.4
+                b_c = (24.0 if moss_seam else 36.0) + grain * 0.4
+            else:
+                sr, sg, sb = slabs[row][col]
+                if ly == slab_h - 1 or lx == 1:
+                    bevel = 1.17
+                elif ly == 1 or lx == slab_w - 1:
+                    bevel = 0.72
+                else:
+                    bevel = 1.0
+                r_c = sr * bevel + grain + damp * 0.7
+                g_c = sg * bevel + grain + damp
+                b_c = sb * bevel + grain + damp * 1.1
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme1_dark_stone_ceiling() -> bytes:
+    """Theme 1 Ceiling: Heavy dark carved stone vault slabs with gritty speckles."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19961201)
+    tile = 16
+    tones = [
+        [rng.uniform(54.0, 76.0) for _ in range(size // tile)]
+        for _ in range(size // tile)
+    ]
+
+    idx = 0
+    for py in range(size):
+        row = py // tile
+        ly = py % tile
+        for px in range(size):
+            col = px // tile
+            lx = px % tile
+            grain = rng.uniform(-11.0, 11.0)
+            if lx == 0 or ly == 0:
+                base = 24.0 + grain * 0.4
+            else:
+                b0 = tones[row][col]
+                if ly == tile - 1 or lx == 1:
+                    bevel = 1.16
+                elif ly == 1 or lx == tile - 1:
+                    bevel = 0.70
+                else:
+                    bevel = 1.0
+                base = b0 * bevel + grain
+            buf[idx] = _clamp_u8(base - 2.0)
+            buf[idx + 1] = _clamp_u8(base + 1.0)
+            buf[idx + 2] = _clamp_u8(base + 3.0)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme2_marble_wall() -> bytes:
+    """Theme 2 Wall: Classic 90s veined marble slabs with carved panel bevels & dark seams."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19970420)
+    panel = 32
+    panel_tint = [
+        [(rng.uniform(-8, 8), rng.uniform(-8, 6), rng.uniform(-6, 8)) for _ in range(2)]
+        for _ in range(2)
+    ]
+
+    idx = 0
+    for py in range(size):
+        ry, ly = py // panel, py % panel
+        for px in range(size):
+            rx, lx = px // panel, px % panel
+            tr, tg, tb = panel_tint[ry][rx]
+
+            # Diagonal organic marble veins
+            warp = math.sin(px * 0.22 + ry * 2.1) * 2.4 + math.cos(py * 0.19 - rx * 1.7) * 2.0
+            vein_a = abs(math.sin((px * 0.16 + py * 0.13) + warp))
+            vein_b = abs(math.sin((px * 0.09 - py * 0.18) + warp * 0.7))
+            vein_dark = pow(max(0.0, 1.0 - vein_a), 6.0) * 52.0
+            vein_warm = pow(max(0.0, 1.0 - vein_b), 8.0) * 28.0
+            grain = rng.uniform(-7.0, 7.0)
+
+            if lx == 0 or ly == 0:
+                r_c, g_c, b_c = 44.0 + grain * 0.5, 42.0 + grain * 0.5, 46.0 + grain * 0.5
+            else:
+                if ly == panel - 1 or lx == 1:
+                    bevel = 1.15
+                elif ly == 1 or lx == panel - 1:
+                    bevel = 0.76
+                elif lx in (4, panel - 5) or ly in (4, panel - 5):
+                    # Subtle classical inset molding groove
+                    bevel = 0.88
+                else:
+                    bevel = 1.0
+                r_c = (152.0 + tr) * bevel - vein_dark * 0.92 - vein_warm * 0.55 + grain
+                g_c = (146.0 + tg) * bevel - vein_dark * 0.96 - vein_warm * 0.70 + grain
+                b_c = (142.0 + tb) * bevel - vein_dark * 0.85 - vein_warm * 0.95 + grain
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme2_checker_floor() -> bytes:
+    """Theme 2 Floor: Iconic retro marble checkerboard tiles with dark grout & bevels."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19970811)
+    tile = 16
+
+    idx = 0
+    for py in range(size):
+        ry, ly = py // tile, py % tile
+        for px in range(size):
+            rx, lx = px // tile, px % tile
+            is_light = ((rx + ry) % 2) == 0
+            grain = rng.uniform(-8.0, 8.0)
+            vein = math.sin(px * 0.25 + py * 0.21 + math.sin(px * 0.14)) * 7.0
+
+            if lx == 0 or ly == 0:
+                r_c, g_c, b_c = 32.0 + grain * 0.4, 32.0 + grain * 0.4, 36.0 + grain * 0.4
+            else:
+                if ly == tile - 1 or lx == 1:
+                    bevel = 1.14
+                elif ly == 1 or lx == tile - 1:
+                    bevel = 0.78
+                else:
+                    bevel = 1.0
+                if is_light:
+                    r_c = 158.0 * bevel + vein + grain
+                    g_c = 152.0 * bevel + vein * 0.9 + grain
+                    b_c = 142.0 * bevel + vein * 0.8 + grain
+                else:
+                    r_c = 48.0 * bevel + vein * 0.5 + grain * 0.7
+                    g_c = 52.0 * bevel + vein * 0.5 + grain * 0.7
+                    b_c = 60.0 * bevel + vein * 0.6 + grain * 0.7
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme2_coffered_ceiling() -> bytes:
+    """Theme 2 Ceiling: Ornate carved classical coffered lattice ceiling."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19971103)
+    tile = 32
+
+    idx = 0
+    for py in range(size):
+        ly = py % tile
+        for px in range(size):
+            lx = px % tile
+            grain = rng.uniform(-8.0, 8.0)
+            dx = abs(lx - 15.5)
+            dy = abs(ly - 15.5)
+            ring = max(dx, dy)
+
+            if lx == 0 or ly == 0:
+                base = 44.0
+            elif ring > 13.5:
+                base = 148.0 if (lx == 1 or ly == tile - 1) else 124.0
+            elif ring > 11.0:
+                base = 76.0
+            elif ring > 8.5:
+                base = 136.0 if (lx < 16 or ly > 16) else 102.0
+            elif ring < 3.2 or abs(dx - dy) < 1.2:
+                # Carved central rosette / diagonal filigree
+                base = 138.0
+            else:
+                base = 94.0
+
+            buf[idx] = _clamp_u8(base + 4.0 + grain)
+            buf[idx + 1] = _clamp_u8(base + 1.0 + grain)
+            buf[idx + 2] = _clamp_u8(base - 4.0 + grain)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme3_metal_wall() -> bytes:
+    """Theme 3 Wall: Riveted industrial steel bulkhead plates with rust streaks & bevels."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19990115)
+    plate_h, plate_w = 32, 32
+    plate_base = [
+        [
+            (rng.uniform(72, 92), rng.uniform(78, 100), rng.uniform(86, 110))
+            for _ in range(2)
+        ]
+        for _ in range(2)
+    ]
+
+    idx = 0
+    for py in range(size):
+        ry, ly = py // plate_h, py % plate_h
+        for px in range(size):
+            rx, lx = px // plate_w, px % plate_w
+            pr, pg, pb = plate_base[ry][rx]
+
+            # Brushed horizontal metal streaks + retro grain
+            brush = math.sin(py * 1.45 + rx * 2.0) * 5.0
+            grain = rng.uniform(-9.0, 9.0)
+            rivet = (lx in (3, plate_w - 4) and ly in (3, plate_h - 4)) or (
+                lx == plate_w // 2 and ly in (3, plate_h - 4)
+            )
+            rivet_hi = (lx in (2, plate_w - 5) and ly in (4, plate_h - 3))
+            rust_wave = math.sin(px * 0.27 + ry * 1.3) * math.cos(py * 0.12)
+            rust = max(0.0, rust_wave - 0.52) * (1.4 if ly < 10 else 0.5)
+
+            if lx == 0 or ly == 0:
+                r_c, g_c, b_c = 28.0 + grain * 0.4, 32.0 + grain * 0.4, 36.0 + grain * 0.4
+            elif rivet:
+                r_c, g_c, b_c = 44.0, 48.0, 54.0
+            elif rivet_hi:
+                r_c, g_c, b_c = 136.0, 144.0, 154.0
+            else:
+                if ly == plate_h - 1 or lx == 1:
+                    bevel = 1.24
+                elif ly == 1 or lx == plate_w - 1:
+                    bevel = 0.66
+                elif ly == plate_h // 2:
+                    bevel = 0.84
+                else:
+                    bevel = 1.0
+                r_c = pr * bevel + brush + grain + rust * 58.0
+                g_c = pg * bevel + brush + grain + rust * 18.0
+                b_c = pb * bevel + brush + grain - rust * 24.0
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme3_metal_grid_floor() -> bytes:
+    """Theme 3 Floor: Industrial steel grating & diamond tread plate over dark subfloor."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19990707)
+    cell = 8
+
+    idx = 0
+    for py in range(size):
+        ly = py % cell
+        for px in range(size):
+            lx = px % cell
+            grain = rng.uniform(-7.0, 7.0)
+            is_frame = (px % 32 == 0) or (py % 32 == 0)
+            is_bar = lx in (0, 1) or ly in (0, 1)
+            is_diag = abs(lx - ly) <= 1 and (lx in (3, 4))
+
+            if is_frame:
+                r_c, g_c, b_c = 104.0 + grain, 112.0 + grain, 122.0 + grain
+            elif is_bar:
+                hi = 1.16 if (lx == 1 or ly == 1) else 0.78
+                r_c = 74.0 * hi + grain
+                g_c = 82.0 * hi + grain
+                b_c = 92.0 * hi + grain
+            elif is_diag:
+                r_c, g_c, b_c = 86.0 + grain, 94.0 + grain, 104.0 + grain
+            else:
+                # Deep dark recess beneath the steel grating
+                r_c, g_c, b_c = 20.0 + grain * 0.4, 24.0 + grain * 0.4, 28.0 + grain * 0.4
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+def _gen_theme3_steel_ceiling() -> bytes:
+    """Theme 3 Ceiling: Dark structural steel I-beams & ribbed industrial decking."""
+    size = 64
+    buf = bytearray(size * size * 4)
+    rng = random.Random(19991231)
+
+    idx = 0
+    for py in range(size):
+        for px in range(size):
+            grain = rng.uniform(-7.0, 7.0)
+            beam_x = px % 32
+            beam_y = py % 32
+            on_girder = beam_x < 4 or beam_y < 4
+            if on_girder:
+                bolt = (beam_x == 2 and py % 8 == 4) or (beam_y == 2 and px % 8 == 4)
+                if bolt:
+                    r_c, g_c, b_c = 96.0, 104.0, 114.0
+                elif beam_x == 1 or beam_y == 1:
+                    r_c, g_c, b_c = 74.0 + grain, 82.0 + grain, 92.0 + grain
+                else:
+                    r_c, g_c, b_c = 42.0 + grain, 48.0 + grain, 56.0 + grain
+            else:
+                # Corrugated dark steel decking ribs
+                rib = 1.14 if (px % 8 in (1, 2)) else (0.76 if (px % 8 == 0) else 0.94)
+                r_c = 50.0 * rib + grain
+                g_c = 56.0 * rib + grain
+                b_c = 64.0 * rib + grain
+
+            buf[idx] = _clamp_u8(r_c)
+            buf[idx + 1] = _clamp_u8(g_c)
+            buf[idx + 2] = _clamp_u8(b_c)
+            buf[idx + 3] = 255
+            idx += 4
+    return bytes(buf)
+
+
+_THEME_GENERATORS: tuple[dict[str, object], ...] = (
+    {
+        "wall": _gen_theme0_brick_wall,
+        "floor": _gen_theme0_dark_wood_floor,
+        "ceiling": _gen_theme0_plaster_ceiling,
+    },
+    {
+        "wall": _gen_theme1_mossy_stone_wall,
+        "floor": _gen_theme1_bluestone_floor,
+        "ceiling": _gen_theme1_dark_stone_ceiling,
+    },
+    {
+        "wall": _gen_theme2_marble_wall,
+        "floor": _gen_theme2_checker_floor,
+        "ceiling": _gen_theme2_coffered_ceiling,
+    },
+    {
+        "wall": _gen_theme3_metal_wall,
+        "floor": _gen_theme3_metal_grid_floor,
+        "ceiling": _gen_theme3_steel_ceiling,
+    },
+)
+
+
+def get_theme_texture_bytes(theme_index: int, layer: str) -> QByteArray:
+    """Return cached 64x64 RGBA8 pixel buffer for the given theme index and layer."""
+    idx = int(theme_index) % len(_THEME_GENERATORS)
+    norm_layer = layer if layer in ("wall", "floor", "ceiling") else "wall"
+    key = (idx, norm_layer)
+    cached = _THEME_TEXTURE_CACHE.get(key)
+    if cached is None:
+        gen_fn = _THEME_GENERATORS[idx][norm_layer]
+        cached = QByteArray(gen_fn())
+        _THEME_TEXTURE_CACHE[key] = cached
+    return cached
+
+
+class MazeThemeTextureData(QQuick3DTextureData):
+    """Dynamic 64x64 RGBA8 procedural texture data switching across the 4 retro themes."""
+
+    layerChanged = Signal()
+    themeIndexChanged = Signal()
+
+    def __init__(
+        self, parent=None, *, default_layer: str = "wall", default_theme: int = 0
+    ) -> None:
+        super().__init__(parent)
+        self._layer = default_layer
+        self._theme_index = int(default_theme) % len(MAZE_THEMES)
+        self._upload()
+
+    def _get_layer(self) -> str:
+        return self._layer
+
+    def _set_layer(self, layer: str) -> None:
+        norm = str(layer or "wall").strip().lower()
+        if norm == "walls":
+            norm = "wall"
+        if norm not in ("wall", "floor", "ceiling"):
+            norm = "wall"
+        if norm == self._layer:
+            return
+        self._layer = norm
+        self.layerChanged.emit()
+        self._upload()
+
+    def _get_theme_index(self) -> int:
+        return self._theme_index
+
+    def _set_theme_index(self, index: int) -> None:
+        idx = int(index) % len(MAZE_THEMES)
+        if idx == self._theme_index:
+            return
+        self._theme_index = idx
+        self.themeIndexChanged.emit()
+        self._upload()
+
+    layer = Property(str, _get_layer, _set_layer, notify=layerChanged)
+    themeIndex = Property(
+        int, _get_theme_index, _set_theme_index, notify=themeIndexChanged
+    )
+
+    def _upload(self) -> None:
+        self.setSize(QSize(64, 64))
         self.setFormat(QQuick3DTextureData.Format.RGBA8)
         self.setHasTransparency(False)
-        self.setTextureData(QByteArray(bytes(buf)))
+        self.setTextureData(get_theme_texture_bytes(self._theme_index, self._layer))
 
 
-class MazeCeilingTextureData(QQuick3DTextureData):
-    """Procedural 64x64 retro pixel-grain gray-white acoustic tile ceiling texture."""
+class MazeBrickTextureData(MazeThemeTextureData):
+    """Backward-compatible Theme 0 brick wall texture data."""
 
     def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._build()
+        super().__init__(parent, default_layer="wall", default_theme=0)
 
-    def _build(self) -> None:
-        size = 64
-        buf = bytearray(size * size * 4)
-        rng = random.Random(20011025)
 
-        tile = 32
-        idx = 0
-        for py in range(size):
-            ty = py % tile
-            for px in range(size):
-                tx = px % tile
-                grain = rng.uniform(-10.0, 10.0)
-                pinhole = -28.0 if rng.random() < 0.085 else 0.0
+class MazeFloorTextureData(MazeThemeTextureData):
+    """Backward-compatible Theme 0 dark wood floor texture data."""
 
-                if tx == 0 or ty == 0:
-                    # Recessed T-bar ceiling grid line
-                    base = 136.0 + grain * 0.5
-                elif tx == 1 or ty == 1:
-                    # Subtle grid highlight bevel
-                    base = 212.0 + grain * 0.5
-                elif tx == tile - 1 or ty == tile - 1:
-                    base = 168.0 + grain * 0.5
-                else:
-                    base = 194.0 + grain + pinhole
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent, default_layer="floor", default_theme=0)
 
-                buf[idx] = _clamp_u8(base + 2.0)
-                buf[idx + 1] = _clamp_u8(base + 1.0)
-                buf[idx + 2] = _clamp_u8(base - 3.0)
-                buf[idx + 3] = 255
-                idx += 4
 
-        self.setSize(QSize(size, size))
-        self.setFormat(QQuick3DTextureData.Format.RGBA8)
-        self.setHasTransparency(False)
-        self.setTextureData(QByteArray(bytes(buf)))
+class MazeCeilingTextureData(MazeThemeTextureData):
+    """Backward-compatible Theme 0 plaster ceiling texture data."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent, default_layer="ceiling", default_theme=0)
+
+
+# =============================================================================
+# Retro Flat-Shaded Polyhedron Geometries (Exit Trophy + Ceiling-Flip Egg)
+# =============================================================================
 
 
 class MazeGoalGeometry(QQuick3DGeometry):
@@ -685,9 +1483,7 @@ class MazeGoalGeometry(QQuick3DGeometry):
             (-phi, 0.0, -1.0),
             (-phi, 0.0, 1.0),
         ]
-        pts = [
-            tuple(c * radius for c in _normalize(x, y, z)) for (x, y, z) in raw_pts
-        ]
+        pts = [tuple(c * radius for c in _normalize(x, y, z)) for (x, y, z) in raw_pts]
         faces = (
             (0, 11, 5),
             (0, 5, 1),
@@ -711,7 +1507,9 @@ class MazeGoalGeometry(QQuick3DGeometry):
             (9, 8, 1),
         )
 
-        verts: list[tuple[float, float, float, float, float, float, float, float]] = []
+        verts: list[
+            tuple[float, float, float, float, float, float, float, float, float, float]
+        ] = []
         indices: list[int] = []
         for a, b, c in faces:
             pa, pb, pc = pts[a], pts[b], pts[c]
@@ -723,9 +1521,9 @@ class MazeGoalGeometry(QQuick3DGeometry):
                 ux * vy - uy * vx,
             )
             base = len(verts)
-            verts.append((*pa, nx, ny, nz, 0.5, 1.0))
-            verts.append((*pb, nx, ny, nz, 0.0, 0.0))
-            verts.append((*pc, nx, ny, nz, 1.0, 0.0))
+            verts.append((*pa, nx, ny, nz, 0.5, 1.0, 1.0, 0.0))
+            verts.append((*pb, nx, ny, nz, 0.0, 0.0, 1.0, 0.0))
+            verts.append((*pc, nx, ny, nz, 1.0, 0.0, 1.0, 0.0))
             indices.extend((base, base + 1, base + 2))
 
         vbuf, ibuf, bmin, bmax = _pack_mesh_payload(verts, indices)
@@ -737,26 +1535,59 @@ class MazeGoalGeometry(QQuick3DGeometry):
         self.update()
 
 
-def _append_oriented_quad(
-    verts: list[tuple[float, float, float, float, float, float, float, float]],
-    indices: list[int],
-    p0: tuple[float, float, float],
-    p1: tuple[float, float, float],
-    p2: tuple[float, float, float],
-    p3: tuple[float, float, float],
-    normal: tuple[float, float, float],
-) -> None:
-    """Append a CCW quad guaranteed to face along `normal`."""
-    nx, ny, nz = _normalize(*normal)
-    ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
-    vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
-    cx = uy * vz - uz * vy
-    cy = uz * vx - ux * vz
-    cz = ux * vy - uy * vx
-    if cx * nx + cy * ny + cz * nz < 0.0:
-        _append_quad(verts, indices, p1, p0, p3, p2, (nx, ny, nz))
-    else:
-        _append_quad(verts, indices, p0, p1, p2, p3, (nx, ny, nz))
+class MazeFlipPolyGeometry(QQuick3DGeometry):
+    """Flat-shaded classic Win95 octahedron polyhedron easter egg (triggers 180-deg flip)."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._build()
+
+    def _build(self) -> None:
+        r = 14.5
+        pts = (
+            (0.0, r, 0.0),   # 0 top
+            (0.0, -r, 0.0),  # 1 bottom
+            (r, 0.0, 0.0),   # 2 +X
+            (-r, 0.0, 0.0),  # 3 -X
+            (0.0, 0.0, r),   # 4 +Z
+            (0.0, 0.0, -r),  # 5 -Z
+        )
+        faces = (
+            (0, 4, 2),
+            (0, 2, 5),
+            (0, 5, 3),
+            (0, 3, 4),
+            (1, 2, 4),
+            (1, 5, 2),
+            (1, 3, 5),
+            (1, 4, 3),
+        )
+        verts: list[
+            tuple[float, float, float, float, float, float, float, float, float, float]
+        ] = []
+        indices: list[int] = []
+        for a, b, c in faces:
+            pa, pb, pc = pts[a], pts[b], pts[c]
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = _normalize(
+                uy * vz - uz * vy,
+                uz * vx - ux * vz,
+                ux * vy - uy * vx,
+            )
+            base = len(verts)
+            verts.append((*pa, nx, ny, nz, 0.5, 1.0, 1.0, 0.0))
+            verts.append((*pb, nx, ny, nz, 0.0, 0.0, 1.0, 0.0))
+            verts.append((*pc, nx, ny, nz, 1.0, 0.0, 1.0, 0.0))
+            indices.extend((base, base + 1, base + 2))
+
+        vbuf, ibuf, bmin, bmax = _pack_mesh_payload(verts, indices)
+        self.clear()
+        self.setVertexData(vbuf)
+        self.setIndexData(ibuf)
+        self.setBounds(bmin, bmax)
+        _configure_maze_attributes(self)
+        self.update()
 
 
 class MazeHaloGeometry(QQuick3DGeometry):
@@ -771,7 +1602,9 @@ class MazeHaloGeometry(QQuick3DGeometry):
         r_inner = 23.0
         half_h = 2.6
         segments = 12
-        verts: list[tuple[float, float, float, float, float, float, float, float]] = []
+        verts: list[
+            tuple[float, float, float, float, float, float, float, float, float, float]
+        ] = []
         indices: list[int] = []
 
         for i in range(segments):
@@ -780,7 +1613,6 @@ class MazeHaloGeometry(QQuick3DGeometry):
             c0, s0 = math.cos(a0), math.sin(a0)
             c1, s1 = math.cos(a1), math.sin(a1)
 
-            # Outer face
             p0 = (c0 * r_outer, -half_h, s0 * r_outer)
             p1 = (c1 * r_outer, -half_h, s1 * r_outer)
             p2 = (c1 * r_outer, half_h, s1 * r_outer)
@@ -788,7 +1620,6 @@ class MazeHaloGeometry(QQuick3DGeometry):
             n_out = _normalize(c0 + c1, 0.0, s0 + s1)
             _append_oriented_quad(verts, indices, p0, p1, p2, p3, n_out)
 
-            # Inner face
             q0 = (c1 * r_inner, -half_h, s1 * r_inner)
             q1 = (c0 * r_inner, -half_h, s0 * r_inner)
             q2 = (c0 * r_inner, half_h, s0 * r_inner)
@@ -796,7 +1627,6 @@ class MazeHaloGeometry(QQuick3DGeometry):
             n_in = (-n_out[0], 0.0, -n_out[2])
             _append_oriented_quad(verts, indices, q0, q1, q2, q3, n_in)
 
-            # Top cap
             _append_oriented_quad(
                 verts,
                 indices,
@@ -806,7 +1636,6 @@ class MazeHaloGeometry(QQuick3DGeometry):
                 (c0 * r_inner, half_h, s0 * r_inner),
                 (0.0, 1.0, 0.0),
             )
-            # Bottom cap
             _append_oriented_quad(
                 verts,
                 indices,
@@ -826,8 +1655,13 @@ class MazeHaloGeometry(QQuick3DGeometry):
         self.update()
 
 
+# =============================================================================
+# Shared Authoritative World State & Multi-Monitor Off-Axis Frustum Solver
+# =============================================================================
+
+
 class MazeWorldState(QObject):
-    """Shared authoritative 3D Maze world state, merged geometry payloads, AI cruise & frustum."""
+    """Shared 3D Maze state: themes, merged meshes, AI cruise, flip eggs & off-axis frustum."""
 
     frameUpdated = Signal()
     mazeChanged = Signal()
@@ -838,14 +1672,18 @@ class MazeWorldState(QObject):
         self._rng = random.Random()
         self._elapsed = 0.0
         self._level = 0
+        self._theme_index = 0
         self._maze_revision = 0
         self._topology_revision = 0
         self._is_multi_monitor = False
 
+        # Virtual desktop topology & calibrated optical center for seamless multi-screen stitching
         self._vx_min = 0.0
         self._vy_min = 0.0
         self._vw = 1920.0
         self._vh = 1080.0
+        self._cx_virt = 960.0
+        self._cy_virt = 540.0
         self._ref_h = 1080.0
 
         self._meshes: dict[str, tuple[QByteArray, QByteArray, QVector3D, QVector3D]] = {}
@@ -857,17 +1695,41 @@ class MazeWorldState(QObject):
 
         self._camera_pos = QVector3D(50.0, EYE_HEIGHT, 50.0)
         self._camera_yaw = 0.0
+        self._camera_roll = 0.0
+        self._upside_down = False
+        self._roll_anim_active = False
+        self._roll_start = 0.0
+        self._roll_target = 0.0
+        self._roll_elapsed = 0.0
+
         self._goal_base_pos = QVector3D(50.0, EYE_HEIGHT, 50.0)
         self._goal_pos = QVector3D(50.0, EYE_HEIGHT, 50.0)
         self._goal_rot = QVector3D(0.0, 0.0, 0.0)
         self._halo_rot = QVector3D(24.0, 0.0, 15.0)
         self._fade_opacity = 0.0
 
+        # Up to 2 classic floating flip-polyhedron easter eggs per floor
+        self._eggs: list[dict] = [self._make_empty_egg(), self._make_empty_egg()]
+
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._on_tick)
 
         self.regenerate_maze(initial_fade=False)
+
+    @staticmethod
+    def _make_empty_egg() -> dict:
+        return {
+            "active": False,
+            "triggered": False,
+            "dissolve": 0.0,
+            "base_x": 0.0,
+            "base_z": 0.0,
+            "pos": QVector3D(0.0, -500.0, 0.0),
+            "rot": QVector3D(0.0, 0.0, 0.0),
+            "scale": 0.0,
+            "phase": 0.0,
+        }
 
     def get_layer_payload(
         self, layer: str
@@ -880,7 +1742,7 @@ class MazeWorldState(QObject):
         *,
         multi_monitor: bool,
     ) -> None:
-        """Compute virtual desktop bounding box for seamless dual/multi-screen frustums."""
+        """Compute virtual desktop bounds & vertical-overlap optical center for seamless seams."""
         valid = [
             (float(x), float(y), max(1.0, float(w)), max(1.0, float(h)))
             for x, y, w, h in screen_rects
@@ -893,11 +1755,24 @@ class MazeWorldState(QObject):
             vy_max = max(r[1] + r[3] for r in valid)
             self._vw = max(1.0, vx_max - self._vx_min)
             self._vh = max(1.0, vy_max - self._vy_min)
-            self._ref_h = max(r[3] for r in valid)
+            self._cx_virt = self._vx_min + 0.5 * self._vw
+
+            # Center the horizon inside the shared vertical overlap band when monitors differ
+            # in height (e.g. 1707x1067 + 1536x864), while preserving exact 1:1 row alignment!
+            overlap_top = max(r[1] for r in valid)
+            overlap_bot = min(r[1] + r[3] for r in valid)
+            if overlap_bot - overlap_top >= 200.0:
+                self._cy_virt = 0.5 * (overlap_top + overlap_bot)
+                self._ref_h = overlap_bot - overlap_top
+            else:
+                self._cy_virt = self._vy_min + 0.5 * self._vh
+                self._ref_h = self._vh
             self._is_multi_monitor = True
         else:
             if valid:
                 self._vx_min, self._vy_min, self._vw, self._vh = valid[0]
+                self._cx_virt = self._vx_min + 0.5 * self._vw
+                self._cy_virt = self._vy_min + 0.5 * self._vh
                 self._ref_h = self._vh
             else:
                 self._vx_min, self._vy_min, self._vw, self._vh = (
@@ -906,6 +1781,8 @@ class MazeWorldState(QObject):
                     1920.0,
                     1080.0,
                 )
+                self._cx_virt = 960.0
+                self._cy_virt = 540.0
                 self._ref_h = 1080.0
             self._is_multi_monitor = False
 
@@ -922,14 +1799,15 @@ class MazeWorldState(QObject):
 
     @Slot()
     def regenerate_maze(self, *, initial_fade: bool = True) -> None:
-        """Generate a new 15x15 solvable maze, rebuild merged meshes, and reset AI."""
+        """Generate a new 15x15 maze floor, rotate to the next retro theme, and reset AI/roll."""
         self._level += 1
+        self._theme_index = (self._level - 1) % len(MAZE_THEMES)
         grid = generate_recursive_backtracker_maze(MAZE_ROWS, MAZE_COLS, self._rng)
         self._meshes = _build_merged_maze_meshes(grid)
 
         follow_left = (self._level % 2) == 1
-        start_cell, start_dir, goal_cell, actions = _plan_wall_follower_route(
-            grid, self._rng, follow_left=follow_left
+        start_cell, start_dir, goal_cell, actions, egg_cells = (
+            _plan_wall_follower_route(grid, self._rng, follow_left=follow_left)
         )
 
         self._actions = actions
@@ -941,10 +1819,35 @@ class MazeWorldState(QObject):
         self._camera_pos = QVector3D(sx, EYE_HEIGHT, sz)
         self._camera_yaw = _DIR_YAW_DEG[start_dir]
 
+        # Entering a new floor restores upright perspective
+        self._upside_down = False
+        self._camera_roll = 0.0
+        self._roll_anim_active = False
+        self._roll_start = 0.0
+        self._roll_target = 0.0
+        self._roll_elapsed = 0.0
+
         gx = (goal_cell[1] + 0.5) * CELL_SIZE
         gz = (goal_cell[0] + 0.5) * CELL_SIZE
         self._goal_base_pos = QVector3D(gx, EYE_HEIGHT, gz)
         self._goal_pos = QVector3D(gx, EYE_HEIGHT, gz)
+
+        # Populate corridor floating flip-polyhedron easter eggs
+        self._eggs = [self._make_empty_egg(), self._make_empty_egg()]
+        for slot_idx, cell in enumerate(egg_cells[:2]):
+            ex = (cell[1] + 0.5) * CELL_SIZE
+            ez = (cell[0] + 0.5) * CELL_SIZE
+            self._eggs[slot_idx] = {
+                "active": True,
+                "triggered": False,
+                "dissolve": 0.0,
+                "base_x": ex,
+                "base_z": ez,
+                "pos": QVector3D(ex, EYE_HEIGHT, ez),
+                "rot": QVector3D(18.0 * slot_idx, 45.0 * slot_idx, 12.0),
+                "scale": 1.0,
+                "phase": slot_idx * 2.1,
+            }
 
         if initial_fade:
             self._state = _STATE_FADE_IN
@@ -959,21 +1862,31 @@ class MazeWorldState(QObject):
         self.mazeChanged.emit()
         self.frameUpdated.emit()
 
+    def _trigger_ceiling_flip(self) -> None:
+        """Start a smooth 180-degree camera roll transition (walking on ceiling <-> floor)."""
+        self._upside_down = not self._upside_down
+        self._roll_start = self._camera_roll
+        self._roll_target = 180.0 if self._upside_down else 360.0
+        if self._roll_target < self._roll_start:
+            self._roll_target += 360.0
+        self._roll_elapsed = 0.0
+        self._roll_anim_active = True
+
     def _on_tick(self) -> None:
         self.step(0.033)
 
     @Slot(float)
     def step(self, dt: float) -> None:
-        """Advance first-person maze cruiser, rotating goal polyhedron, and level fades."""
+        """Advance first-person maze cruiser, exit trophy, flip easter eggs, and level fades."""
         safe_dt = max(0.0, min(0.1, float(dt)))
         self._elapsed += safe_dt
+        t = self._elapsed
 
         # Continuous retro polyhedron rotation + gentle hover bob
         spin_boost = 2.6 if self._state == _STATE_CELEBRATE else 1.0
-        t = self._elapsed
         self._goal_pos = QVector3D(
             self._goal_base_pos.x(),
-            self._goal_base_pos.y() + math.sin(t * 2.6) * 5.2,
+            self._goal_base_pos.y() + math.sin(t * 2.6) * 5.0,
             self._goal_base_pos.z(),
         )
         self._goal_rot = QVector3D(
@@ -986,6 +1899,50 @@ class MazeWorldState(QObject):
             (self._halo_rot.y() - 96.0 * spin_boost * safe_dt) % 360.0,
             18.0 + math.cos(t * 1.1) * 12.0,
         )
+
+        # Advance 180-degree camera roll animation when active
+        if self._roll_anim_active:
+            self._roll_elapsed += safe_dt
+            u_roll = min(1.0, self._roll_elapsed / _ROLL_FLIP_DURATION)
+            eased_roll = _smootherstep(u_roll)
+            self._camera_roll = (
+                self._roll_start + (self._roll_target - self._roll_start) * eased_roll
+            ) % 360.0
+            if u_roll >= 1.0:
+                self._roll_anim_active = False
+                self._camera_roll = 180.0 if self._upside_down else 0.0
+
+        # Update corridor floating flip-polyhedron easter eggs & proximity trigger
+        cam_x = self._camera_pos.x()
+        cam_z = self._camera_pos.z()
+        for egg in self._eggs:
+            if not egg["active"]:
+                continue
+            egg["pos"] = QVector3D(
+                egg["base_x"],
+                EYE_HEIGHT + math.sin(t * 3.1 + egg["phase"]) * 4.5,
+                egg["base_z"],
+            )
+            rot = egg["rot"]
+            egg["rot"] = QVector3D(
+                (rot.x() + 58.0 * safe_dt) % 360.0,
+                (rot.y() + 92.0 * safe_dt) % 360.0,
+                (rot.z() + 34.0 * safe_dt) % 360.0,
+            )
+            if not egg["triggered"]:
+                if self._state == _STATE_NAVIGATE:
+                    dist = math.hypot(cam_x - egg["base_x"], cam_z - egg["base_z"])
+                    if dist <= _EGG_TRIGGER_DIST:
+                        egg["triggered"] = True
+                        egg["dissolve"] = 0.0
+                        self._trigger_ceiling_flip()
+            else:
+                egg["dissolve"] += safe_dt / _EGG_DISSOLVE_DURATION
+                if egg["dissolve"] >= 1.0:
+                    egg["active"] = False
+                    egg["scale"] = 0.0
+                else:
+                    egg["scale"] = max(0.0, 1.0 - _smootherstep(egg["dissolve"]))
 
         if self._state == _STATE_FADE_IN:
             self._state_elapsed += safe_dt
@@ -1061,46 +2018,117 @@ class MazeWorldState(QObject):
             self._camera_pos = QVector3D(x, EYE_HEIGHT, z)
             self._camera_yaw = float(act["yaw"]) % 360.0
 
-    @Slot(float, float, float, float, result=QMatrix4x4)
-    def frustumForScreen(
+    def _compute_frustum_params(
         self, sx: float, sy: float, sw: float, sh: float
-    ) -> QMatrix4x4:
-        """Compute exact asymmetric off-axis projection matrix for seamless multi-screen views."""
-        near = 4.0
-        far = 2600.0
-        fov_y = 48.0 if self._is_multi_monitor else 62.0
-        base_half_h = near * math.tan(math.radians(fov_y * 0.5))
+    ) -> tuple[float, float, float, float, float, float]:
+        """Compute exact calibrated (left, right, bottom, top, near, far) for a screen rect.
 
-        mat = QMatrix4x4()
+        Uses a single isotropic pixel-to-near-plane scale `k` across all screens and a shared
+        virtual optical center `(cx_virt, cy_virt)` so adjacent displays stitch with zero
+        horizontal or vertical discontinuity, even across mismatched monitor heights/aspects.
+        """
+        near = 4.0
+        far = 2200.0
         safe_w = max(1.0, float(sw))
         safe_h = max(1.0, float(sh))
 
         if not self._is_multi_monitor:
-            half_w = base_half_h * (safe_w / safe_h)
-            mat.frustum(-half_w, half_w, -base_half_h, base_half_h, near, far)
-            return mat
+            fov_y = 60.0
+            half_h = near * math.tan(math.radians(fov_y * 0.5))
+            half_w = half_h * (safe_w / safe_h)
+            return (-half_w, half_w, -half_h, half_h, near, far)
 
-        full_half_h = base_half_h * (self._vh / max(1.0, self._ref_h))
-        full_half_w = full_half_h * (self._vw / max(1.0, self._vh))
+        # Cap total panoramic horizontal FOV around 100 deg (half-angle 50 deg) while keeping
+        # comfortable vertical corridor framing on multi-monitor desktops.
+        max_half_tan_x = math.tan(math.radians(50.0))
+        target_half_tan_y = math.tan(math.radians(22.0))
+        k_from_h = (near * target_half_tan_y) / max(1.0, 0.5 * self._ref_h)
+        k_from_w = (near * max_half_tan_x) / max(1.0, 0.5 * self._vw)
+        k = min(k_from_h, k_from_w)
 
-        u0 = (float(sx) - self._vx_min) / max(1.0, self._vw)
-        u1 = (float(sx) + safe_w - self._vx_min) / max(1.0, self._vw)
-        t0 = (float(sy) - self._vy_min) / max(1.0, self._vh)
-        t1 = (float(sy) + safe_h - self._vy_min) / max(1.0, self._vh)
+        x0 = float(sx)
+        y0 = float(sy)
+        left = (x0 - self._cx_virt) * k
+        right = (x0 + safe_w - self._cx_virt) * k
+        top = (self._cy_virt - y0) * k
+        bottom = (self._cy_virt - (y0 + safe_h)) * k
+        return (left, right, bottom, top, near, far)
 
-        left = -full_half_w + u0 * (2.0 * full_half_w)
-        right = -full_half_w + u1 * (2.0 * full_half_w)
-        top = full_half_h - t0 * (2.0 * full_half_h)
-        bottom = full_half_h - t1 * (2.0 * full_half_h)
+    @Slot(float, float, float, float, result="QVariantMap")
+    def frustumBoundsForScreen(
+        self, sx: float, sy: float, sw: float, sh: float
+    ) -> dict[str, float]:
+        """Return exact off-axis frustum bounds dict for native QtQuick3D FrustumCamera."""
+        left, right, bottom, top, near, far = self._compute_frustum_params(
+            sx, sy, sw, sh
+        )
+        return {
+            "left": left,
+            "right": right,
+            "bottom": bottom,
+            "top": top,
+            "near": near,
+            "far": far,
+        }
 
+    @Slot(float, float, float, float, result=QMatrix4x4)
+    def frustumForScreen(
+        self, sx: float, sy: float, sw: float, sh: float
+    ) -> QMatrix4x4:
+        """Return off-axis QMatrix4x4 frustum matching frustumBoundsForScreen."""
+        left, right, bottom, top, near, far = self._compute_frustum_params(
+            sx, sy, sw, sh
+        )
+        mat = QMatrix4x4()
         mat.frustum(left, right, bottom, top, near, far)
         return mat
+
+    # ---- Qt Properties ----
+
+    def _cur_theme(self) -> dict:
+        return MAZE_THEMES[self._theme_index % len(MAZE_THEMES)]
 
     def _get_elapsed(self) -> float:
         return self._elapsed
 
     def _get_level(self) -> int:
         return self._level
+
+    def _get_theme_index(self) -> int:
+        return self._theme_index
+
+    def _get_theme_name(self) -> str:
+        return str(self._cur_theme()["name"])
+
+    def _get_fog_color(self) -> str:
+        return str(self._cur_theme()["fogColor"])
+
+    def _get_wall_roughness(self) -> float:
+        return float(self._cur_theme()["wallRoughness"])
+
+    def _get_floor_roughness(self) -> float:
+        return float(self._cur_theme()["floorRoughness"])
+
+    def _get_ceiling_roughness(self) -> float:
+        return float(self._cur_theme()["ceilingRoughness"])
+
+    def _get_wall_metalness(self) -> float:
+        return float(self._cur_theme()["wallMetalness"])
+
+    def _get_floor_metalness(self) -> float:
+        return float(self._cur_theme()["floorMetalness"])
+
+    def _get_ceiling_metalness(self) -> float:
+        return float(self._cur_theme()["ceilingMetalness"])
+
+    def _get_wall_specular(self) -> float:
+        return float(self._cur_theme()["wallSpecular"])
+
+    def _get_floor_specular(self) -> float:
+        return float(self._cur_theme()["floorSpecular"])
+
+    def _get_ceiling_specular(self) -> float:
+        return float(self._cur_theme()["ceilingSpecular"])
 
     def _get_maze_revision(self) -> int:
         return self._maze_revision
@@ -1117,6 +2145,12 @@ class MazeWorldState(QObject):
     def _get_camera_yaw(self) -> float:
         return self._camera_yaw
 
+    def _get_camera_roll(self) -> float:
+        return self._camera_roll
+
+    def _get_is_upside_down(self) -> bool:
+        return self._upside_down
+
     def _get_goal_pos(self) -> QVector3D:
         return self._goal_pos
 
@@ -1129,17 +2163,63 @@ class MazeWorldState(QObject):
     def _get_fade_opacity(self) -> float:
         return self._fade_opacity
 
+    def _get_egg0_visible(self) -> bool:
+        return bool(self._eggs[0]["active"])
+
+    def _get_egg0_pos(self) -> QVector3D:
+        return self._eggs[0]["pos"]
+
+    def _get_egg0_rot(self) -> QVector3D:
+        return self._eggs[0]["rot"]
+
+    def _get_egg0_scale(self) -> float:
+        return float(self._eggs[0]["scale"])
+
+    def _get_egg1_visible(self) -> bool:
+        return bool(self._eggs[1]["active"])
+
+    def _get_egg1_pos(self) -> QVector3D:
+        return self._eggs[1]["pos"]
+
+    def _get_egg1_rot(self) -> QVector3D:
+        return self._eggs[1]["rot"]
+
+    def _get_egg1_scale(self) -> float:
+        return float(self._eggs[1]["scale"])
+
     elapsed = Property(float, _get_elapsed, notify=frameUpdated)
     level = Property(int, _get_level, notify=mazeChanged)
+    themeIndex = Property(int, _get_theme_index, notify=mazeChanged)
+    themeName = Property(str, _get_theme_name, notify=mazeChanged)
+    fogColor = Property(str, _get_fog_color, notify=mazeChanged)
+    wallRoughness = Property(float, _get_wall_roughness, notify=mazeChanged)
+    floorRoughness = Property(float, _get_floor_roughness, notify=mazeChanged)
+    ceilingRoughness = Property(float, _get_ceiling_roughness, notify=mazeChanged)
+    wallMetalness = Property(float, _get_wall_metalness, notify=mazeChanged)
+    floorMetalness = Property(float, _get_floor_metalness, notify=mazeChanged)
+    ceilingMetalness = Property(float, _get_ceiling_metalness, notify=mazeChanged)
+    wallSpecular = Property(float, _get_wall_specular, notify=mazeChanged)
+    floorSpecular = Property(float, _get_floor_specular, notify=mazeChanged)
+    ceilingSpecular = Property(float, _get_ceiling_specular, notify=mazeChanged)
     mazeRevision = Property(int, _get_maze_revision, notify=mazeChanged)
     topologyRevision = Property(int, _get_topology_revision, notify=topologyChanged)
     isMultiMonitor = Property(bool, _get_is_multi_monitor, notify=topologyChanged)
     cameraPosition = Property(QVector3D, _get_camera_pos, notify=frameUpdated)
     cameraYaw = Property(float, _get_camera_yaw, notify=frameUpdated)
+    cameraRoll = Property(float, _get_camera_roll, notify=frameUpdated)
+    isUpsideDown = Property(bool, _get_is_upside_down, notify=frameUpdated)
     goalPosition = Property(QVector3D, _get_goal_pos, notify=frameUpdated)
     goalRotation = Property(QVector3D, _get_goal_rot, notify=frameUpdated)
     haloRotation = Property(QVector3D, _get_halo_rot, notify=frameUpdated)
     fadeOpacity = Property(float, _get_fade_opacity, notify=frameUpdated)
+    egg0Visible = Property(bool, _get_egg0_visible, notify=frameUpdated)
+    egg0Position = Property(QVector3D, _get_egg0_pos, notify=frameUpdated)
+    egg0Rotation = Property(QVector3D, _get_egg0_rot, notify=frameUpdated)
+    egg0Scale = Property(float, _get_egg0_scale, notify=frameUpdated)
+    egg1Visible = Property(bool, _get_egg1_visible, notify=frameUpdated)
+    egg1Position = Property(QVector3D, _get_egg1_pos, notify=frameUpdated)
+    egg1Rotation = Property(QVector3D, _get_egg1_rot, notify=frameUpdated)
+    egg1Scale = Property(float, _get_egg1_scale, notify=frameUpdated)
 
 
 class MazeLayerGeometry(QQuick3DGeometry):
@@ -1212,10 +2292,12 @@ class MazeLayerGeometry(QQuick3DGeometry):
 
 
 def register_maze_quick3d_types() -> None:
-    """Register 3D Maze geometries, retro textures, and shared world state to QML."""
+    """Register 3D Maze geometries, themed retro textures, and shared world state to QML."""
     qmlRegisterType(MazeLayerGeometry, "AquaLumbar3D", 1, 0, "MazeLayerGeometry")
     qmlRegisterType(MazeGoalGeometry, "AquaLumbar3D", 1, 0, "MazeGoalGeometry")
+    qmlRegisterType(MazeFlipPolyGeometry, "AquaLumbar3D", 1, 0, "MazeFlipPolyGeometry")
     qmlRegisterType(MazeHaloGeometry, "AquaLumbar3D", 1, 0, "MazeHaloGeometry")
+    qmlRegisterType(MazeThemeTextureData, "AquaLumbar3D", 1, 0, "MazeThemeTextureData")
     qmlRegisterType(MazeBrickTextureData, "AquaLumbar3D", 1, 0, "MazeBrickTextureData")
     qmlRegisterType(MazeFloorTextureData, "AquaLumbar3D", 1, 0, "MazeFloorTextureData")
     qmlRegisterType(

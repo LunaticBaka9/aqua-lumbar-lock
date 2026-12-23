@@ -1233,7 +1233,14 @@ def main() -> int:
     if maze_world is not None:
         engine.rootContext().setContextProperty("mazeWorld", maze_world)
     if aquarium_world is not None or maze_world is not None:
-        app.screenAdded.connect(lambda _s: controller._sync_3d_worlds())
+        def _watch_screen(screen) -> None:
+            screen.geometryChanged.connect(lambda _r: controller._sync_3d_worlds())
+
+        for scr in app.screens():
+            _watch_screen(scr)
+        app.screenAdded.connect(
+            lambda s: (_watch_screen(s), controller._sync_3d_worlds())
+        )
         app.screenRemoved.connect(lambda _s: controller._sync_3d_worlds())
     app.aboutToQuit.connect(controller.shutdown)
     if instance_guard is not None:

@@ -31,12 +31,39 @@ Item {
     readonly property real effectiveScreenW: Math.max(1, screenGeometry.width > 0 ? screenGeometry.width : width)
     readonly property real effectiveScreenH: Math.max(1, screenGeometry.height > 0 ? screenGeometry.height : height)
 
-    // Procedural retro pixel-grain textures & static goal geometries
-    MazeBrickTextureData { id: brickTextureData }
-    MazeFloorTextureData { id: floorTextureData }
-    MazeCeilingTextureData { id: ceilingTextureData }
+    readonly property var frustumBounds: (world && world.topologyRevision >= 0)
+        ? world.frustumBoundsForScreen(
+            screenGeometry.x,
+            screenGeometry.y,
+            effectiveScreenW,
+            effectiveScreenH
+        )
+        : ({ left: -2.0, right: 2.0, bottom: -1.125, top: 1.125, near: 4.0, far: 2200.0 })
+
+    readonly property int currentThemeIndex: world ? world.themeIndex : 0
+    readonly property string currentFogColor: world ? world.fogColor : "#08060A"
+
+    // Procedural retro pixel-grain themed textures (automatically swap on floor change)
+    MazeThemeTextureData {
+        id: wallTextureData
+        layer: "wall"
+        themeIndex: root.currentThemeIndex
+    }
+    MazeThemeTextureData {
+        id: floorTextureData
+        layer: "floor"
+        themeIndex: root.currentThemeIndex
+    }
+    MazeThemeTextureData {
+        id: ceilingTextureData
+        layer: "ceiling"
+        themeIndex: root.currentThemeIndex
+    }
+
+    // Flat-shaded retro polyhedron geometries (exit trophy + corridor 180-deg flip egg)
     MazeGoalGeometry { id: goalPolyGeometry }
     MazeHaloGeometry { id: goalHaloGeometry }
+    MazeFlipPolyGeometry { id: flipPolyGeometry }
 
     Component.onCompleted: checkRhiSupport()
     GraphicsInfo.onApiChanged: checkRhiSupport()
@@ -78,7 +105,7 @@ Item {
 
         environment: SceneEnvironment {
             backgroundMode: SceneEnvironment.Color
-            clearColor: "#141218"
+            clearColor: root.currentFogColor
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: SceneEnvironment.Medium
             temporalAAEnabled: false
@@ -86,58 +113,60 @@ Item {
             tonemapMode: SceneEnvironment.TonemapModeFilmic
             fog: Fog {
                 enabled: true
-                color: "#141218"
+                color: root.currentFogColor
                 depthEnabled: true
-                depthNear: 340
-                depthFar: 1320
-                depthCurve: 1.25
+                depthNear: 155
+                depthFar: 860
+                depthCurve: 1.45
             }
         }
 
-        // Seamless single-screen or multi-monitor off-axis panoramic camera
-        CustomCamera {
+        // Native off-axis FrustumCamera: calibrated clip planes, exact fog depth & zero seam jump
+        FrustumCamera {
             id: mainCamera
             position: root.world ? root.world.cameraPosition : Qt.vector3d(50, 50, 50)
-            eulerRotation: Qt.vector3d(0.0, root.world ? root.world.cameraYaw : 0.0, 0.0)
-            projection: (root.world && root.world.topologyRevision >= 0)
-                ? root.world.frustumForScreen(
-                    root.screenGeometry.x,
-                    root.screenGeometry.y,
-                    root.effectiveScreenW,
-                    root.effectiveScreenH
-                )
-                : Qt.matrix4x4()
+            eulerRotation: Qt.vector3d(
+                0.0,
+                root.world ? root.world.cameraYaw : 0.0,
+                root.world ? root.world.cameraRoll : 0.0
+            )
+            clipNear: root.frustumBounds.near
+            clipFar: root.frustumBounds.far
+            left: root.frustumBounds.left
+            right: root.frustumBounds.right
+            bottom: root.frustumBounds.bottom
+            top: root.frustumBounds.top
         }
 
-        // Directional fill gives subtle classic N/S vs E/W brick wall contrast
+        // Dim, moody 90s OpenGL ambient & oblique fill (eliminates flat daylight washout)
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-38, -28, 0)
-            color: "#FFF4E4"
-            brightness: 0.48
-            ambientColor: "#423B34"
+            eulerRotation: Qt.vector3d(-34, -22, 0)
+            color: "#DFD4C4"
+            brightness: 0.24
+            ambientColor: "#141118"
         }
 
-        // First-person corridor headlamp light moving with the camera
+        // Restrained warm corridor lantern moving with the first-person camera
         PointLight {
             position: mainCamera.position
-            color: "#FFF6E8"
-            brightness: 1.95
+            color: "#FFEBD2"
+            brightness: 1.05
             constantFade: 1.0
-            linearFade: 0.30
-            quadraticFade: 0.10
+            linearFade: 0.56
+            quadraticFade: 0.34
         }
 
         // Warm golden beacon light radiating from the spinning exit polyhedron
         PointLight {
             position: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
-            color: "#FFD966"
-            brightness: 2.65
+            color: "#FFD25A"
+            brightness: 1.95
             constantFade: 1.0
-            linearFade: 0.45
-            quadraticFade: 0.28
+            linearFade: 0.55
+            quadraticFade: 0.42
         }
 
-        // 1. Merged red-brick wall geometry (single lightweight draw call)
+        // 1. Merged maze wall geometry (single draw call + nearest pixel art + retro shader)
         Model {
             id: mazeWallsModel
             geometry: MazeLayerGeometry {
@@ -145,23 +174,32 @@ Item {
                 layer: "walls"
                 revision: root.world ? root.world.mazeRevision : 0
             }
-            materials: PrincipledMaterial {
+            materials: CustomMaterial {
+                shadingMode: CustomMaterial.Shaded
                 cullMode: Material.BackFaceCulling
-                roughness: 0.88
-                metalness: 0.0
-                baseColorMap: Texture {
-                    textureData: brickTextureData
-                    magFilter: Texture.Nearest
-                    minFilter: Texture.Nearest
-                    mipFilter: Texture.None
-                    generateMipmaps: false
-                    tilingModeHorizontal: Texture.Repeat
-                    tilingModeVertical: Texture.Repeat
+                fragmentShader: "shaders/maze_retro.frag"
+                property TextureInput uBaseMap: TextureInput {
+                    enabled: true
+                    texture: Texture {
+                        textureData: wallTextureData
+                        magFilter: Texture.Nearest
+                        minFilter: Texture.Nearest
+                        mipFilter: Texture.None
+                        generateMipmaps: false
+                        tilingModeHorizontal: Texture.Repeat
+                        tilingModeVertical: Texture.Repeat
+                    }
                 }
+                property vector3d uCameraPos: mainCamera.position
+                property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
+                property real uLayerKind: 0.0
+                property real uRoughness: root.world ? root.world.wallRoughness : 0.94
+                property real uMetalness: root.world ? root.world.wallMetalness : 0.0
+                property real uSpecAmount: root.world ? root.world.wallSpecular : 0.12
             }
         }
 
-        // 2. Merged wood-plank floor geometry (single lightweight draw call)
+        // 2. Merged maze floor geometry (single draw call + baked wall-edge AO)
         Model {
             id: mazeFloorModel
             geometry: MazeLayerGeometry {
@@ -169,23 +207,32 @@ Item {
                 layer: "floor"
                 revision: root.world ? root.world.mazeRevision : 0
             }
-            materials: PrincipledMaterial {
+            materials: CustomMaterial {
+                shadingMode: CustomMaterial.Shaded
                 cullMode: Material.BackFaceCulling
-                roughness: 0.78
-                metalness: 0.0
-                baseColorMap: Texture {
-                    textureData: floorTextureData
-                    magFilter: Texture.Nearest
-                    minFilter: Texture.Nearest
-                    mipFilter: Texture.None
-                    generateMipmaps: false
-                    tilingModeHorizontal: Texture.Repeat
-                    tilingModeVertical: Texture.Repeat
+                fragmentShader: "shaders/maze_retro.frag"
+                property TextureInput uBaseMap: TextureInput {
+                    enabled: true
+                    texture: Texture {
+                        textureData: floorTextureData
+                        magFilter: Texture.Nearest
+                        minFilter: Texture.Nearest
+                        mipFilter: Texture.None
+                        generateMipmaps: false
+                        tilingModeHorizontal: Texture.Repeat
+                        tilingModeVertical: Texture.Repeat
+                    }
                 }
+                property vector3d uCameraPos: mainCamera.position
+                property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
+                property real uLayerKind: 1.0
+                property real uRoughness: root.world ? root.world.floorRoughness : 0.84
+                property real uMetalness: root.world ? root.world.floorMetalness : 0.0
+                property real uSpecAmount: root.world ? root.world.floorSpecular : 0.16
             }
         }
 
-        // 3. Merged gray-white acoustic ceiling geometry (single lightweight draw call)
+        // 3. Merged maze ceiling geometry (single draw call + baked wall-edge AO)
         Model {
             id: mazeCeilingModel
             geometry: MazeLayerGeometry {
@@ -193,19 +240,28 @@ Item {
                 layer: "ceiling"
                 revision: root.world ? root.world.mazeRevision : 0
             }
-            materials: PrincipledMaterial {
+            materials: CustomMaterial {
+                shadingMode: CustomMaterial.Shaded
                 cullMode: Material.BackFaceCulling
-                roughness: 0.92
-                metalness: 0.0
-                baseColorMap: Texture {
-                    textureData: ceilingTextureData
-                    magFilter: Texture.Nearest
-                    minFilter: Texture.Nearest
-                    mipFilter: Texture.None
-                    generateMipmaps: false
-                    tilingModeHorizontal: Texture.Repeat
-                    tilingModeVertical: Texture.Repeat
+                fragmentShader: "shaders/maze_retro.frag"
+                property TextureInput uBaseMap: TextureInput {
+                    enabled: true
+                    texture: Texture {
+                        textureData: ceilingTextureData
+                        magFilter: Texture.Nearest
+                        minFilter: Texture.Nearest
+                        mipFilter: Texture.None
+                        generateMipmaps: false
+                        tilingModeHorizontal: Texture.Repeat
+                        tilingModeVertical: Texture.Repeat
+                    }
                 }
+                property vector3d uCameraPos: mainCamera.position
+                property vector3d uGoalPos: root.world ? root.world.goalPosition : Qt.vector3d(50, 50, 50)
+                property real uLayerKind: 2.0
+                property real uRoughness: root.world ? root.world.ceilingRoughness : 0.96
+                property real uMetalness: root.world ? root.world.ceilingMetalness : 0.0
+                property real uSpecAmount: root.world ? root.world.ceilingSpecular : 0.08
             }
         }
 
@@ -218,9 +274,9 @@ Item {
                 eulerRotation: root.world ? root.world.goalRotation : Qt.vector3d(0, 0, 0)
                 materials: PrincipledMaterial {
                     cullMode: Material.BackFaceCulling
-                    baseColor: "#FFE066"
-                    emissiveFactor: Qt.vector3d(0.72, 0.48, 0.08)
-                    roughness: 0.22
+                    baseColor: "#FFD859"
+                    emissiveFactor: Qt.vector3d(0.62, 0.40, 0.06)
+                    roughness: 0.24
                     metalness: 0.45
                 }
             }
@@ -230,16 +286,78 @@ Item {
                 eulerRotation: root.world ? root.world.haloRotation : Qt.vector3d(24, 0, 18)
                 materials: PrincipledMaterial {
                     cullMode: Material.BackFaceCulling
-                    baseColor: "#66F0FF"
-                    emissiveFactor: Qt.vector3d(0.18, 0.72, 0.85)
-                    roughness: 0.20
+                    baseColor: "#5CE6FF"
+                    emissiveFactor: Qt.vector3d(0.14, 0.58, 0.72)
+                    roughness: 0.22
                     metalness: 0.35
+                }
+            }
+        }
+
+        // 5. Classic floating corridor flip-polyhedron easter egg #0 (triggers 180-deg ceiling walk)
+        Node {
+            visible: root.world ? root.world.egg0Visible : false
+            position: root.world ? root.world.egg0Position : Qt.vector3d(0, -500, 0)
+            scale: {
+                var s = root.world ? root.world.egg0Scale : 0.0
+                return Qt.vector3d(s, s, s)
+            }
+
+            PointLight {
+                visible: root.world ? root.world.egg0Visible : false
+                color: "#9B6CFF"
+                brightness: 0.85
+                constantFade: 1.0
+                linearFade: 0.90
+                quadraticFade: 0.85
+            }
+
+            Model {
+                geometry: flipPolyGeometry
+                eulerRotation: root.world ? root.world.egg0Rotation : Qt.vector3d(0, 0, 0)
+                materials: PrincipledMaterial {
+                    cullMode: Material.BackFaceCulling
+                    baseColor: "#B388FF"
+                    emissiveFactor: Qt.vector3d(0.36, 0.16, 0.68)
+                    roughness: 0.18
+                    metalness: 0.55
+                }
+            }
+        }
+
+        // 6. Classic floating corridor flip-polyhedron easter egg #1 (flips back upright)
+        Node {
+            visible: root.world ? root.world.egg1Visible : false
+            position: root.world ? root.world.egg1Position : Qt.vector3d(0, -500, 0)
+            scale: {
+                var s = root.world ? root.world.egg1Scale : 0.0
+                return Qt.vector3d(s, s, s)
+            }
+
+            PointLight {
+                visible: root.world ? root.world.egg1Visible : false
+                color: "#4DFFD2"
+                brightness: 0.85
+                constantFade: 1.0
+                linearFade: 0.90
+                quadraticFade: 0.85
+            }
+
+            Model {
+                geometry: flipPolyGeometry
+                eulerRotation: root.world ? root.world.egg1Rotation : Qt.vector3d(0, 0, 0)
+                materials: PrincipledMaterial {
+                    cullMode: Material.BackFaceCulling
+                    baseColor: "#5CFFE0"
+                    emissiveFactor: Qt.vector3d(0.10, 0.56, 0.46)
+                    roughness: 0.18
+                    metalness: 0.55
                 }
             }
         }
     }
 
-    // Smooth fade-to-black curtain synchronized across all screens during level transition
+    // Smooth fade-to-black curtain synchronized across all screens during floor transition
     Rectangle {
         anchors.fill: parent
         color: "#000000"
