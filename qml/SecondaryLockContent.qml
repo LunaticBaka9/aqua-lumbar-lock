@@ -24,7 +24,9 @@ FocusScope {
     focus: true
 
     Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_F8) {
+        if (event.key === Qt.Key_F7) {
+            controller.triggerDebugF7()
+        } else if (event.key === Qt.Key_F8) {
             controller.triggerDebugF8()
         } else if (event.key === Qt.Key_F9) {
             controller.triggerDebugF9()
@@ -269,6 +271,15 @@ FocusScope {
             value: keyGuard.screenDevicePixelRatio
             when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
         }
+    }
+
+    // Synchronized black transition curtain matching primary screen during Random rotation
+    Rectangle {
+        id: randomTransitionCurtain
+        anchors.fill: parent
+        color: "#000000"
+        opacity: controller.transitionOpacity
+        visible: opacity > 0.001
     }
 
     // Click-anywhere exit layer in Instant Lock Mode

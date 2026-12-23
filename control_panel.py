@@ -475,6 +475,7 @@ class ControlPanelWindow(QWidget):
         background_mode: str,
         resolved_background: str,
         multi_monitor_aquarium: bool,
+        random_interval_seconds: int = 900,
     ) -> None:
         if self.show_cd_checkbox.isChecked() != show_countdown:
             self.show_cd_checkbox.blockSignals(True)
@@ -518,26 +519,33 @@ class ControlPanelWindow(QWidget):
             self.countdown_label.setText(time_text if show_countdown else "守护中")
 
         self.progress_bar.setVisible(locked or show_countdown or warning_active)
+        if random_interval_seconds <= 0:
+            rand_cadence = "仅启动随机一次"
+        elif random_interval_seconds % 60 == 0:
+            rand_cadence = f"每 {random_interval_seconds // 60} 分钟自动轮换"
+        else:
+            rand_cadence = f"每 {random_interval_seconds} 秒自动轮换"
+
         if resolved_background == SCREENSAVER_RANDOM:
-            bg_desc = "当前屏保: 随机选择屏保 (每次锁屏随机切换 水族馆 / 3D 迷宫 / 3D 管道 / Retro 3D)"
+            bg_desc = f"当前屏保: 随机选择屏保 ({rand_cadence} · 水族馆 / 3D 迷宫 / 3D 管道 / Retro 3D)"
         elif resolved_background == SCREENSAVER_AQUARIUM:
             if background_mode == SCREENSAVER_RANDOM:
-                bg_desc = "当前屏保: 随机选择屏保 · 本次: Marine Aquarium 3 (实时 3D 水族馆)"
+                bg_desc = f"当前屏保: 随机轮换 ({rand_cadence}) · 当前: Marine Aquarium 3"
             else:
                 bg_desc = "当前屏保: Marine Aquarium 3 (实时 3D 水族馆 + 焦散气泡柱)"
         elif resolved_background == SCREENSAVER_MAZE:
             if background_mode == SCREENSAVER_RANDOM:
-                bg_desc = "当前屏保: 随机选择屏保 · 本次: 3D Maze (经典三维迷宫)"
+                bg_desc = f"当前屏保: 随机轮换 ({rand_cadence}) · 当前: 3D Maze"
             else:
                 bg_desc = "当前屏保: 3D Maze (经典三维迷宫 · 第一人称自动巡航)"
         elif resolved_background == SCREENSAVER_PIPES:
             if background_mode == SCREENSAVER_RANDOM:
-                bg_desc = "当前屏保: 随机选择屏保 · 本次: 3D Pipes (经典三维管道)"
+                bg_desc = f"当前屏保: 随机轮换 ({rand_cadence}) · 当前: 3D Pipes"
             else:
                 bg_desc = "当前屏保: 3D Pipes (经典三维管道 · 实时三维网格生长)"
         elif resolved_background == SCREENSAVER_RETRO3D:
             if background_mode == SCREENSAVER_RANDOM:
-                bg_desc = "当前屏保: 随机选择屏保 · 本次: Retro 3D (经典立体 Logo)"
+                bg_desc = f"当前屏保: 随机轮换 ({rand_cadence}) · 当前: Retro 3D"
             else:
                 bg_desc = "当前屏保: Retro 3D (经典立体 Logo · 双屏姐妹配对金属挤出)"
         elif resolved_background == "video":

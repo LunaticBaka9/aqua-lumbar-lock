@@ -855,6 +855,28 @@ class PipesWorldState(QObject):
         elif self._timer.isActive():
             self._timer.stop()
 
+    def release_buffers(self) -> None:
+        """Stop timer and release dynamic pipe geometry buffers when switching away."""
+        self.set_running(False)
+        for i in range(len(PIPE_BUCKETS)):
+            self._bucket_vbufs[i].clear()
+            self._bucket_ibufs[i].clear()
+            self._bucket_cached_qv[i] = None
+            self._bucket_cached_qi[i] = None
+            self._bucket_vcounts[i] = 0
+            self._bucket_revs[i] += 1
+        self._global_mesh_rev += 1
+        self._occupied.clear()
+        self._segment_count = 0
+        self._pipe_count = 0
+        self._teapots = []
+        self._harpoons = []
+        self._sprites = []
+        self._flash_timer = 0.0
+        self._flash_opacity = 0.0
+        self.bucketsUpdated.emit()
+        self.propsChanged.emit()
+
     @Slot()
     def reset_sculpture(self, *, initial_fade: bool = True) -> None:
         """Clear all buckets and props, and launch 3 distinct colorful pipes across left/mid/right."""

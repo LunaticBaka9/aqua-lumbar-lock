@@ -16,6 +16,7 @@ SCREENSAVER_RANDOM = "random"
 SCREENSAVER_STATIC = "static"
 
 DEFAULT_SCREENSAVER = SCREENSAVER_AQUARIUM
+DEFAULT_RANDOM_INTERVAL_SECONDS = 15 * 60  # 900s (15 min) default auto-rotation for Random mode
 RANDOM_SCREENSAVER_POOL = (
     SCREENSAVER_AQUARIUM,
     SCREENSAVER_MAZE,
@@ -108,12 +109,16 @@ class AppSettings:
     screensaver: str = DEFAULT_SCREENSAVER
     background_mode: str = DEFAULT_SCREENSAVER
     multi_monitor_aquarium: bool = True
+    random_interval_seconds: int = DEFAULT_RANDOM_INTERVAL_SECONDS
 
     def clamp(self) -> AppSettings:
         self.focus_seconds = max(5, min(24 * 3600, int(self.focus_seconds)))
         self.break_seconds = max(5, min(4 * 3600, int(self.break_seconds)))
         self.warn_seconds = max(5, min(300, int(self.warn_seconds)))
         self.show_countdown = bool(self.show_countdown)
+        self.random_interval_seconds = max(
+            0, min(24 * 3600, int(self.random_interval_seconds))
+        )
 
         norm_screen = parse_screensaver_mode(self.screensaver)
         norm_bg = parse_screensaver_mode(self.background_mode)
@@ -167,6 +172,9 @@ def load_settings() -> AppSettings:
                 screensaver=mode,
                 background_mode=mode,
                 multi_monitor_aquarium=bool(multi_raw),
+                random_interval_seconds=int(
+                    raw.get("random_interval_seconds", DEFAULT_RANDOM_INTERVAL_SECONDS)
+                ),
             ).clamp()
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass

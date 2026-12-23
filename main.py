@@ -55,6 +55,7 @@ from PySide6.QtWidgets import QApplication
 from control_panel import ControlPanelWindow
 from kde_lock_bridge import KdeScreenSaverBridge
 from settings_store import (
+    DEFAULT_RANDOM_INTERVAL_SECONDS,
     DEFAULT_SCREENSAVER,
     RANDOM_SCREENSAVER_POOL,
     SCREENSAVER_AQUARIUM,
@@ -94,6 +95,20 @@ EXIT_CODE_EARLY_EXIT = 2
 EXIT_CODE_SNOOZED = 3
 WEEKDAYS_ZH = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+# Synchronized dual-screen black fade transition phases for Random screensaver rotation
+_TRANS_IDLE = 0
+_TRANS_FADE_OUT = 1
+_TRANS_HOLD_BLACK = 2
+_TRANS_FADE_IN = 3
+_TRANS_FADE_OUT_SEC = 0.70
+_TRANS_HOLD_BLACK_SEC = 0.18
+_TRANS_FADE_IN_SEC = 0.70
+
+
+def _smootherstep(t: float) -> float:
+    u = max(0.0, min(1.0, float(t)))
+    return u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+
 
 def format_mmss(total_seconds: int) -> str:
     secs = max(0, int(total_seconds))
@@ -108,6 +123,7 @@ class PomodoroController(QObject):
     clockChanged = Signal()
     escapeClicksChanged = Signal()
     videoStateChanged = Signal()
+    transitionChanged = Signal()
 
     def __init__(
         self,
@@ -119,6 +135,7 @@ class PomodoroController(QObject):
         show_countdown: bool = False,
         background_mode: str = DEFAULT_SCREENSAVER,
         multi_monitor_aquarium: bool = True,
+        random_interval_seconds: int = DEFAULT_RANDOM_INTERVAL_SECONDS,
         quick3d_available: bool = False,
         aquarium_world: object | None = None,
         maze_manager: object | None = None,
@@ -154,6 +171,12 @@ class PomodoroController(QObject):
         self._show_countdown = bool(show_countdown)
         self._background_mode = normalize_screensaver_mode(background_mode)
         self._active_random_screensaver = SCREENSAVER_AQUARIUM
+        self._random_bag: list[str] = []
+        self._random_interval_seconds = max(0, min(24 * 3600, int(random_interval_seconds)))
+        self._trans_state = _TRANS_IDLE
+        self._trans_elapsed = 0.0
+        self._trans_opacity = 0.0
+        self._pending_random_target: str | None = None
         self._multi_monitor_aquarium = bool(multi_monitor_aquarium)
         self._quick3d_available = bool(quick3d_available)
         self._aquarium_world = aquarium_world
@@ -224,6 +247,15 @@ class PomodoroController(QObject):
         self._escape_decay_timer = QTimer(self)
         self._escape_decay_timer.setInterval(250)
         self._escape_decay_timer.timeout.connect(self._check_escape_decay)
+
+        # Timed auto-rotation & synchronized dual-screen black transition timers (Random mode only)
+        self._random_rotate_timer = QTimer(self)
+        self._random_rotate_timer.setSingleShot(True)
+        self._random_rotate_timer.timeout.connect(self._on_random_rotate_timeout)
+
+        self._trans_timer = QTimer(self)
+        self._trans_timer.setInterval(20)
+        self._trans_timer.timeout.connect(self._on_transition_tick)
 
         if self._screensaver_bridge is not None:
             self._screensaver_bridge.activeChanged.connect(self._on_system_lock_changed)
@@ -338,6 +370,14 @@ class PomodoroController(QObject):
     def videoUrl(self) -> str:
         return self._video_url
 
+    @Property(float, notify=transitionChanged)
+    def transitionOpacity(self) -> float:
+        return self._trans_opacity
+
+    @Property(int, notify=videoStateChanged)
+    def randomIntervalSeconds(self) -> int:
+        return self._random_interval_seconds
+
     @Property(str, notify=clockChanged)
     def clockTimeText(self) -> str:
         return self._clock_time_text
@@ -446,6 +486,7 @@ class PomodoroController(QObject):
                 screensaver=self._background_mode,
                 background_mode=self._background_mode,
                 multi_monitor_aquarium=self._multi_monitor_aquarium,
+                random_interval_seconds=self._random_interval_seconds,
             )
         )
 
@@ -584,6 +625,173 @@ class PomodoroController(QObject):
         if self._escape_clicks >= ESCAPE_TARGET_CLICKS:
             logger.info("Emergency 20-click unlock triggered.")
             self._finish_break(early=True)
+
+    # ---- Shuffle Bag & Synchronized Dual-Screen Random Screensaver Rotation ----
+
+    def _draw_next_random_screensaver(self, *, avoid: str | None = None) -> str:
+        """Draw next screensaver from 4-item Shuffle Bag without consecutive repeats."""
+        if not self._random_bag:
+            bag = list(RANDOM_SCREENSAVER_POOL)
+            random.shuffle(bag)
+            if avoid is not None and len(bag) > 1 and bag[0] == avoid:
+                swap_idx = random.randrange(1, len(bag))
+                bag[0], bag[swap_idx] = bag[swap_idx], bag[0]
+            self._random_bag = bag
+        picked = self._random_bag.pop(0)
+        if avoid is not None and picked == avoid and self._random_bag:
+            self._random_bag.append(picked)
+            picked = self._random_bag.pop(0)
+        return picked
+
+    def _schedule_next_random_rotation(self) -> None:
+        self._random_rotate_timer.stop()
+        if (
+            self._locked
+            and not self.use_subprocess_worker
+            and self._background_mode == SCREENSAVER_RANDOM
+            and self._random_interval_seconds > 0
+            and self._quick3d_available
+            and not self._quick3d_failed
+        ):
+            self._random_rotate_timer.start(self._random_interval_seconds * 1000)
+
+    def _cancel_random_rotation(self) -> None:
+        self._random_rotate_timer.stop()
+        self._trans_timer.stop()
+        self._pending_random_target = None
+        self._trans_state = _TRANS_IDLE
+        self._trans_elapsed = 0.0
+        if self._trans_opacity != 0.0:
+            self._trans_opacity = 0.0
+            self.transitionChanged.emit()
+
+    def _stop_all_3d_worlds(self, *, release_pipes_buffers: bool = False) -> None:
+        if self._aquarium_world is not None:
+            self._aquarium_world.set_running(False)
+        if self._maze_manager is not None:
+            self._maze_manager.set_running(False)
+        if self._pipes_world is not None:
+            if release_pipes_buffers:
+                self._pipes_world.release_buffers()
+            else:
+                self._pipes_world.set_running(False)
+        if self._retro3d_world is not None:
+            self._retro3d_world.set_running(False)
+
+    def _prepare_active_3d_world(self, mode: str) -> None:
+        """Reset & initialize the incoming 3D screensaver state before it fades in."""
+        if mode == SCREENSAVER_MAZE and self._maze_manager is not None:
+            screen_count = max(1, len(QGuiApplication.screens()))
+            self._maze_manager.start_race(screen_count=screen_count)
+        elif mode == SCREENSAVER_PIPES and self._pipes_world is not None:
+            self._pipes_world.reset_sculpture(initial_fade=False)
+        elif mode == SCREENSAVER_RETRO3D and self._retro3d_world is not None:
+            self._retro3d_world.start_session(randomize_logo=True)
+
+    def _begin_random_rotation(self, *, reason: str) -> bool:
+        """Start synchronized dual-screen fade-out -> hot-swap -> fade-in for Random mode."""
+        if (
+            not self._locked
+            or self.use_subprocess_worker
+            or self._background_mode != SCREENSAVER_RANDOM
+            or not self._quick3d_available
+            or self._quick3d_failed
+            or self._trans_state != _TRANS_IDLE
+        ):
+            return False
+        self._random_rotate_timer.stop()
+        target = self._draw_next_random_screensaver(avoid=self._active_random_screensaver)
+        self._pending_random_target = target
+        self._trans_state = _TRANS_FADE_OUT
+        self._trans_elapsed = 0.0
+        self._trans_opacity = 0.0
+        self.transitionChanged.emit()
+        self._trans_timer.start()
+        logger.info(
+            "Random rotation (%s): fading out %s -> %s (bag remaining=%s).",
+            reason,
+            self._active_random_screensaver,
+            target,
+            self._random_bag,
+        )
+        return True
+
+    def _on_random_rotate_timeout(self) -> None:
+        self._begin_random_rotation(reason=f"timer {self._random_interval_seconds}s")
+
+    def _perform_screensaver_hot_swap(self, target_mode: str) -> None:
+        """Teardown old screensaver cleanly and initialize target_mode while screens are black."""
+        old_mode = self._active_random_screensaver
+        # 1. Stop every old engine & release large dynamic 3D Pipes geometry buffers if leaving Pipes
+        self._stop_all_3d_worlds(release_pipes_buffers=(old_mode == SCREENSAVER_PIPES))
+
+        # 2. Switch active mode & initialize fresh target scene state
+        self._active_random_screensaver = target_mode
+        self._video_failed = False
+        self._quick3d_failed = False
+        self._refresh_video_source()
+        self._prepare_active_3d_world(target_mode)
+
+        # 3. Re-sync camera topologies (off-axis for Aquarium/Pipes vs per-screen for Maze/Retro3D)
+        #    and start ONLY the newly active screensaver's driver timer
+        self._sync_3d_worlds()
+
+        # 4. Notify QML Loaders & XP HUD canvas description to mount the new View3D cleanly
+        self.videoStateChanged.emit()
+        self.stateChanged.emit()
+        self._update_ui()
+        logger.info("Random hot-swap completed while black: %s -> %s.", old_mode, target_mode)
+
+    def _on_transition_tick(self) -> None:
+        self.step_transition(0.020)
+
+    def step_transition(self, dt: float) -> None:
+        """Advance synchronized black transition curtain (0.70s out -> 0.18s swap -> 0.70s in)."""
+        if not self._locked:
+            self._cancel_random_rotation()
+            return
+        if self._trans_state == _TRANS_IDLE:
+            self._trans_timer.stop()
+            return
+        safe_dt = max(0.0, min(0.1, float(dt)))
+        self._trans_elapsed += safe_dt
+
+        if self._trans_state == _TRANS_FADE_OUT:
+            u = min(1.0, self._trans_elapsed / _TRANS_FADE_OUT_SEC)
+            self._trans_opacity = _smootherstep(u)
+            self.transitionChanged.emit()
+            if u >= 1.0:
+                self._trans_opacity = 1.0
+                self.transitionChanged.emit()
+                target = self._pending_random_target
+                self._pending_random_target = None
+                if target is not None:
+                    self._perform_screensaver_hot_swap(target)
+                self._trans_state = _TRANS_HOLD_BLACK
+                self._trans_elapsed = 0.0
+        elif self._trans_state == _TRANS_HOLD_BLACK:
+            self._trans_opacity = 1.0
+            if self._trans_elapsed >= _TRANS_HOLD_BLACK_SEC:
+                self._trans_state = _TRANS_FADE_IN
+                self._trans_elapsed = 0.0
+        elif self._trans_state == _TRANS_FADE_IN:
+            u = min(1.0, self._trans_elapsed / _TRANS_FADE_IN_SEC)
+            self._trans_opacity = 1.0 - _smootherstep(u)
+            self.transitionChanged.emit()
+            if u >= 1.0:
+                self._trans_opacity = 0.0
+                self._trans_state = _TRANS_IDLE
+                self._trans_elapsed = 0.0
+                self._trans_timer.stop()
+                self.transitionChanged.emit()
+                self._schedule_next_random_rotation()
+
+    @Slot()
+    def triggerDebugF7(self) -> None:
+        """Debug hotkey F7: immediately trigger next Random screensaver fade rotation."""
+        if not self._locked or self._background_mode != SCREENSAVER_RANDOM:
+            return
+        self._begin_random_rotation(reason="F7")
 
     @Slot()
     def triggerDebugF8(self) -> None:
@@ -843,36 +1051,27 @@ class PomodoroController(QObject):
 
         self._video_failed = False
         self._quick3d_failed = False
+        self._cancel_random_rotation()
         if self._background_mode == SCREENSAVER_RANDOM:
-            self._active_random_screensaver = random.choice(RANDOM_SCREENSAVER_POOL)
+            self._active_random_screensaver = self._draw_next_random_screensaver(
+                avoid=self._active_random_screensaver if self._random_bag else None
+            )
             logger.info(
-                "Random screensaver selected for this lock: %s",
+                "Random screensaver selected for this lock: %s (interval=%ds, bag=%s)",
                 self._active_random_screensaver,
+                self._random_interval_seconds,
+                self._random_bag,
             )
         self._refresh_video_source()
 
         if not self.use_subprocess_worker:
-            if (
-                self._maze_manager is not None
-                and self.resolvedBackgroundMode == SCREENSAVER_MAZE
-            ):
-                screen_count = max(1, len(QGuiApplication.screens()))
-                self._maze_manager.start_race(screen_count=screen_count)
-            elif (
-                self._pipes_world is not None
-                and self.resolvedBackgroundMode == SCREENSAVER_PIPES
-            ):
-                self._pipes_world.reset_sculpture(initial_fade=False)
-            elif (
-                self._retro3d_world is not None
-                and self.resolvedBackgroundMode == SCREENSAVER_RETRO3D
-            ):
-                self._retro3d_world.start_session(randomize_logo=True)
+            self._prepare_active_3d_world(self.resolvedBackgroundMode)
 
         if self.use_subprocess_worker:
             self._launch_lock_worker(instant=instant)
         else:
             self._create_and_show_lock_windows()
+            self._schedule_next_random_rotation()
 
         self.escapeClicksChanged.emit()
         self.stateChanged.emit()
@@ -902,18 +1101,16 @@ class PomodoroController(QObject):
 
         program = sys.executable
         args = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]
-        worker_screensaver = (
-            self._active_random_screensaver
-            if self._background_mode == SCREENSAVER_RANDOM
-            else self._background_mode
-        )
+        # Pass 'random' through to the worker so Shuffle Bag, 15-min timer & F7 run in-lock
         args.extend(
             [
                 "--lock-worker",
                 "--break-seconds",
                 str(self.break_seconds),
                 "--screensaver",
-                worker_screensaver,
+                self._background_mode,
+                "--random-interval",
+                str(self._random_interval_seconds),
                 "--multi-monitor-aquarium"
                 if self._multi_monitor_aquarium
                 else "--no-multi-monitor-aquarium",
@@ -1068,14 +1265,8 @@ class PomodoroController(QObject):
             pass
 
     def _destroy_lock_windows(self) -> None:
-        if self._aquarium_world is not None:
-            self._aquarium_world.set_running(False)
-        if self._maze_manager is not None:
-            self._maze_manager.set_running(False)
-        if self._pipes_world is not None:
-            self._pipes_world.set_running(False)
-        if self._retro3d_world is not None:
-            self._retro3d_world.set_running(False)
+        self._cancel_random_rotation()
+        self._stop_all_3d_worlds(release_pipes_buffers=True)
         for win in self._lock_windows:
             try:
                 if self._is_x11:
@@ -1095,6 +1286,7 @@ class PomodoroController(QObject):
         self._warning_dismissed = False
         self._escape_clicks = 0
         self._escape_decay_timer.stop()
+        self._cancel_random_rotation()
         self._remaining_seconds = SNOOZE_SECONDS if snoozed else self.focus_seconds
 
         self.escapeClicksChanged.emit()
@@ -1154,6 +1346,7 @@ class PomodoroController(QObject):
                 background_mode=self._background_mode,
                 resolved_background=self.resolvedBackgroundMode,
                 multi_monitor_aquarium=self._multi_monitor_aquarium,
+                random_interval_seconds=self._random_interval_seconds,
             )
 
     @Slot()
@@ -1162,6 +1355,7 @@ class PomodoroController(QObject):
         self._pomodoro_timer.stop()
         self._clock_timer.stop()
         self._escape_decay_timer.stop()
+        self._cancel_random_rotation()
         if self._worker_process is not None:
             try:
                 self._worker_process.terminate()
@@ -1255,6 +1449,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         metavar="{aquarium,maze,pipes,retro3d,random,static,3d,video,none}",
         help="兼容旧版参数，等同于 --screensaver",
+    )
+    parser.add_argument(
+        "--random-interval",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="随机屏保自动轮换间隔（秒，默认 900 即 15 分钟；设为 0 表示仅启动随机一次、不定时轮换）",
     )
     parser.add_argument(
         "--multi-monitor-screensaver",
@@ -1360,6 +1561,12 @@ def main() -> int:
     else:
         multi_monitor_aquarium = settings.multi_monitor_aquarium
 
+    random_interval_seconds = (
+        max(0, min(24 * 3600, int(args.random_interval)))
+        if args.random_interval is not None
+        else settings.random_interval_seconds
+    )
+
     direct_lock = args.lock_worker or args.lock_now or args.instant_lock or args.check
     screensaver_bridge = KdeScreenSaverBridge(
         parent=app, enabled=not args.lock_worker and not args.check
@@ -1373,6 +1580,7 @@ def main() -> int:
         show_countdown=settings.show_countdown,
         background_mode=bg_mode,
         multi_monitor_aquarium=multi_monitor_aquarium,
+        random_interval_seconds=random_interval_seconds,
         quick3d_available=quick3d_ready,
         aquarium_world=aquarium_world,
         maze_manager=maze_manager,

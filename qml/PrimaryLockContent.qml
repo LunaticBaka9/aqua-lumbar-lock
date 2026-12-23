@@ -31,6 +31,8 @@ FocusScope {
     Keys.onPressed: function(event) {
         if (event.key === Qt.Key_H || event.key === Qt.Key_Tab) {
             keyGuard.hudVisible = !keyGuard.hudVisible
+        } else if (event.key === Qt.Key_F7) {
+            controller.triggerDebugF7()
         } else if (event.key === Qt.Key_F8) {
             controller.triggerDebugF8()
         } else if (event.key === Qt.Key_F9) {
@@ -396,6 +398,16 @@ FocusScope {
         font.letterSpacing: 1.6
         style: Text.Outline
         styleColor: "#1E0207"
+    }
+
+    // Synchronized dual-screen black transition curtain for Random screensaver rotation
+    // Layered strictly ABOVE 3D screensaver views and BELOW XP HUD / clock plaque / tips pill
+    Rectangle {
+        id: randomTransitionCurtain
+        anchors.fill: parent
+        color: "#000000"
+        opacity: controller.transitionOpacity
+        visible: opacity > 0.001
     }
 
     // Click-anywhere exit layer in Instant Lock Mode
