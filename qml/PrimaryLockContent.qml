@@ -14,6 +14,7 @@ FocusScope {
     readonly property bool useAquarium3DLayer: controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
     readonly property bool useMaze3DLayer: controller.resolvedBackgroundMode === "maze" && !view3DFailed
     readonly property bool usePipes3DLayer: controller.resolvedBackgroundMode === "pipes" && !view3DFailed
+    readonly property bool useRetro3DLayer: controller.resolvedBackgroundMode === "retro3d" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -67,6 +68,9 @@ FocusScope {
         }
         if (typeof pipes3DLoader !== "undefined" && pipes3DLoader !== null) {
             pipes3DLoader.source = ""
+        }
+        if (typeof retro3DLoader !== "undefined" && retro3DLoader !== null) {
+            retro3DLoader.source = ""
         }
     }
 
@@ -221,6 +225,78 @@ FocusScope {
         property: "screenDevicePixelRatio"
         value: keyGuard.screenDevicePixelRatio
         when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
+    }
+
+    // Lazy-loaded Qt Quick 3D classic Windows 95/98/XP Retro 3D Extruded Logo layer (slot 0 = primary)
+    Loader {
+        id: retro3DLoader
+        anchors.fill: parent
+        asynchronous: true
+        active: controller.locked && keyGuard.useRetro3DLayer
+        visible: active && status === Loader.Ready
+        source: active ? "Retro3DView.qml" : ""
+        onLoaded: {
+            if (item !== null) {
+                item.isPrimaryScreen = true
+                item.screenGeometry = keyGuard.screenGeometry
+                item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+            }
+        }
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                keyGuard.view3DFailed = true
+                controller.report3DError("Failed to load Retro3DView.qml")
+            }
+        }
+    }
+
+    Connections {
+        target: retro3DLoader.item
+        ignoreUnknownSignals: true
+        function onRenderError(errorString) {
+            keyGuard.view3DFailed = true
+            controller.report3DError(errorString)
+        }
+    }
+
+    Binding {
+        target: retro3DLoader.item
+        property: "screenGeometry"
+        value: keyGuard.screenGeometry
+        when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
+    }
+
+    Binding {
+        target: retro3DLoader.item
+        property: "screenDevicePixelRatio"
+        value: keyGuard.screenDevicePixelRatio
+        when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
+    }
+
+    // Brief unobtrusive corner status toast when switching Retro 3D logo (F9) / motion (F10) / VGA (F8)
+    Text {
+        id: retro3DToastText
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.topMargin: 28
+        anchors.leftMargin: 34
+        visible: keyGuard.useRetro3DLayer
+            && typeof retro3dWorld !== "undefined"
+            && retro3dWorld !== null
+            && retro3dWorld.toastOpacity > 0.005
+        opacity: (typeof retro3dWorld !== "undefined" && retro3dWorld !== null)
+            ? retro3dWorld.toastOpacity
+            : 0.0
+        text: (typeof retro3dWorld !== "undefined" && retro3dWorld !== null)
+            ? retro3dWorld.toastText
+            : ""
+        color: "#EAE6F2"
+        font.family: "Consolas, DejaVu Sans Mono, monospace"
+        font.pixelSize: 20
+        font.bold: true
+        font.letterSpacing: 1.0
+        style: Text.Outline
+        styleColor: "#141218"
     }
 
     // Brief retro monospace Evil Neuro meme glitch flash on primary screen (top-left, clear of XP HUD)
@@ -796,19 +872,24 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 8
-                    text: keyGuard.usePipes3DLayer && pipes3DLoader.status === Loader.Ready
-                        ? "画布: 3D Pipes 经典三维管道 · 实时三维网格生长"
-                        : (keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
-                            ? ("画布: 3D Maze 经典三维迷宫 · "
-                                + ((typeof mazeWorld !== "undefined" && mazeWorld !== null)
-                                    ? ("第 " + mazeWorld.level + " 层 " + mazeWorld.themeName
-                                        + (mazeWorld.isUpsideDown ? " · 天花板翻转" : ""))
-                                    : "第一人称自动巡航"))
-                            : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
-                                ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
-                                : (keyGuard.useVideoLayer
-                                    ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
-                                    : "画布: 静态水底背景 (低功耗模式) · 实时时钟已叠加")))
+                    text: keyGuard.useRetro3DLayer && retro3DLoader.status === Loader.Ready
+                        ? ("画布: Retro 3D 经典立体 Logo · "
+                            + ((typeof retro3dWorld !== "undefined" && retro3dWorld !== null)
+                                ? (retro3dWorld.logo0Name + " · " + retro3dWorld.motionModeName)
+                                : "金属立体挤出"))
+                        : (keyGuard.usePipes3DLayer && pipes3DLoader.status === Loader.Ready
+                            ? "画布: 3D Pipes 经典三维管道 · 实时三维网格生长"
+                            : (keyGuard.useMaze3DLayer && maze3DLoader.status === Loader.Ready
+                                ? ("画布: 3D Maze 经典三维迷宫 · "
+                                    + ((typeof mazeWorld !== "undefined" && mazeWorld !== null)
+                                        ? ("第 " + mazeWorld.level + " 层 " + mazeWorld.themeName
+                                            + (mazeWorld.isUpsideDown ? " · 天花板翻转" : ""))
+                                        : "第一人称自动巡航"))
+                                : (keyGuard.useAquarium3DLayer && aquarium3DLoader.status === Loader.Ready
+                                    ? "画布: Marine Aquarium 3 实时 3D 水族馆 · 焦散与气泡柱"
+                                    : (keyGuard.useVideoLayer
+                                        ? "画布: 实景水族馆视频循环 · 实时时钟已叠加"
+                                        : "画布: 静态水底背景 (低功耗模式) · 实时时钟已叠加"))))
                     color: "#4B473D"
                     font.family: "Tahoma, Noto Sans CJK SC, sans-serif"
                     font.pixelSize: 11

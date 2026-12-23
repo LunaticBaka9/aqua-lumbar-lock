@@ -4,6 +4,9 @@ __pycache__/
 .venv/
 .ruff_cache/
 
+# Local generated 3D mesh caches
+assets/logos/.cache/
+
 # Packaging build outputs
 build/
 dist/

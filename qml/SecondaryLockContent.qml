@@ -13,6 +13,7 @@ FocusScope {
     readonly property bool useAquarium3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "aquarium" && !view3DFailed
     readonly property bool useMaze3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "maze" && !view3DFailed
     readonly property bool usePipes3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "pipes" && !view3DFailed
+    readonly property bool useRetro3DLayer: useAquariumMode && controller.resolvedBackgroundMode === "retro3d" && !view3DFailed
     readonly property rect screenGeometry: (hostWindow && hostWindow.targetScreen)
         ? hostWindow.targetScreen.geometry
         : Qt.rect(0, 0, Math.max(1, width), Math.max(1, height))
@@ -58,6 +59,9 @@ FocusScope {
         }
         if (typeof pipes3DLoader !== "undefined" && pipes3DLoader !== null) {
             pipes3DLoader.source = ""
+        }
+        if (typeof retro3DLoader !== "undefined" && retro3DLoader !== null) {
+            retro3DLoader.source = ""
         }
     }
 
@@ -214,6 +218,52 @@ FocusScope {
             property: "screenDevicePixelRatio"
             value: keyGuard.screenDevicePixelRatio
             when: pipes3DLoader.status === Loader.Ready && pipes3DLoader.item !== null
+        }
+
+        // Secondary screen Retro 3D independent sister-paired logo (slot 1 = opposite sister)
+        Loader {
+            id: retro3DLoader
+            anchors.fill: parent
+            asynchronous: true
+            active: controller.locked && keyGuard.useRetro3DLayer
+            visible: active && status === Loader.Ready
+            source: active ? "Retro3DView.qml" : ""
+            onLoaded: {
+                if (item !== null) {
+                    item.isPrimaryScreen = false
+                    item.screenGeometry = keyGuard.screenGeometry
+                    item.screenDevicePixelRatio = keyGuard.screenDevicePixelRatio
+                }
+            }
+            onStatusChanged: {
+                if (status === Loader.Error) {
+                    keyGuard.view3DFailed = true
+                    controller.report3DError("Failed to load Retro3DView.qml on secondary screen")
+                }
+            }
+        }
+
+        Connections {
+            target: retro3DLoader.item
+            ignoreUnknownSignals: true
+            function onRenderError(errorString) {
+                keyGuard.view3DFailed = true
+                controller.report3DError(errorString)
+            }
+        }
+
+        Binding {
+            target: retro3DLoader.item
+            property: "screenGeometry"
+            value: keyGuard.screenGeometry
+            when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
+        }
+
+        Binding {
+            target: retro3DLoader.item
+            property: "screenDevicePixelRatio"
+            value: keyGuard.screenDevicePixelRatio
+            when: retro3DLoader.status === Loader.Ready && retro3DLoader.item !== null
         }
     }
 
